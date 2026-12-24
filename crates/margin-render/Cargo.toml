@@ -1,0 +1,24 @@
+[package]
+name = "margin-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+margin-domain = { path = "../margin-domain" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+rayon.workspace = true
+bytemuck.workspace = true
+png.workspace = true
+jpeg-encoder.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+parley.workspace = true
+fontique.workspace = true
+swash.workspace = true
+
+[dev-dependencies]
+margin-media = { path = "../margin-media" }

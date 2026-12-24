@@ -1,0 +1,12 @@
+[package]
+name = "margin-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+margin-domain = { path = "../margin-domain" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true

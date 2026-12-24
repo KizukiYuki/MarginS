@@ -1,0 +1,126 @@
+import { useEffect } from "react";
+import {
+  flushPersistence,
+  scheduleSessionSave,
+  scheduleSettingsSave,
+  setPersistenceErrorListener,
+} from "../lib/persistence";
+import { useAppStore } from "../store/useAppStore";
+
+/**
+ * Debounced persistence of settings and the editable session. State changes
+ * are funnelled into lib/persistence.ts (serial latest-wins queue), which
+ * exposes immediate saves and flushPersistence for close flows.
+ */
+export default function PersistenceBridge() {
+  const hydrated = useAppStore((s) => s.hydrated);
+
+  // Settings fields (settings.json v2)
+  const author = useAppStore((s) => s.author);
+  const templateId = useAppStore((s) => s.templateId);
+  const recentFontIds = useAppStore((s) => s.recentFontIds);
+  const favoriteFontIds = useAppStore((s) => s.favoriteFontIds);
+  const exportDir = useAppStore((s) => s.exportDir);
+  const exportFormat = useAppStore((s) => s.exportFormat);
+  const preserveCamera = useAppStore((s) => s.preserveCamera);
+  const preserveCopyright = useAppStore((s) => s.preserveCopyright);
+  const cameraAliases = useAppStore((s) => s.cameraAliases);
+  const confirmOnClose = useAppStore((s) => s.confirmOnClose);
+  const restorePhotosOnLaunch = useAppStore((s) => s.restorePhotosOnLaunch);
+  const themeMode = useAppStore((s) => s.themeMode);
+  const uiScale = useAppStore((s) => s.uiScale);
+  const uiFontScale = useAppStore((s) => s.uiFontScale);
+  const reduceMotion = useAppStore((s) => s.reduceMotion);
+
+  // Session fields (session.json v2)
+  const photoPathsKey = useAppStore((s) => s.photos.map((p) => p.path).join("\n"));
+  const activePath = useAppStore((s) => s.activePath);
+  const params = useAppStore((s) => s.params);
+  const barsUnlinked = useAppStore((s) => s.barsUnlinked);
+  const textContent = useAppStore((s) => s.textContent);
+  const textVisible = useAppStore((s) => s.textVisible);
+  const textFont = useAppStore((s) => s.textFont);
+  const fontCustomized = useAppStore((s) => s.fontCustomized);
+  const textColor = useAppStore((s) => s.textColor);
+  const colorCustomized = useAppStore((s) => s.colorCustomized);
+  const textOpacity = useAppStore((s) => s.textOpacity);
+  const textAutoFit = useAppStore((s) => s.textAutoFit);
+  const textLetterSpacingEm = useAppStore((s) => s.textLetterSpacingEm);
+  const compositions = useAppStore((s) => s.compositions);
+
+  // Surface persistence failures as toasts instead of failing silently.
+  useEffect(() => {
+    return setPersistenceErrorListener((kind, message) => {
+      useAppStore.getState().pushToast({
+        tone: "error",
+        title: kind === "settings" ? "设置保存失败" : "会话保存失败",
+        message,
+        duration: 6500,
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    scheduleSettingsSave();
+  }, [
+    hydrated,
+    author,
+    templateId,
+    recentFontIds,
+    favoriteFontIds,
+    exportDir,
+    exportFormat,
+    preserveCamera,
+    preserveCopyright,
+    cameraAliases,
+    confirmOnClose,
+    restorePhotosOnLaunch,
+    themeMode,
+    uiScale,
+    uiFontScale,
+    reduceMotion,
+  ]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    scheduleSessionSave();
+  }, [
+    hydrated,
+    photoPathsKey,
+    activePath,
+    templateId,
+    params,
+    barsUnlinked,
+    textContent,
+    textVisible,
+    textFont,
+    fontCustomized,
+    textColor,
+    colorCustomized,
+    textOpacity,
+    textAutoFit,
+    textLetterSpacingEm,
+    author,
+    compositions,
+  ]);
+
+  // Best-effort flush when the window loses focus or the page is hidden.
+  useEffect(() => {
+    if (!hydrated) return;
+    const flush = () => {
+      void flushPersistence();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("blur", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [hydrated]);
+
+  return null;
+}

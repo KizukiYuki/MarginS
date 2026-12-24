@@ -1,0 +1,20 @@
+[package]
+name = "margin-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+margin-domain = { path = "../margin-domain" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+rayon.workspace = true
+bytemuck.workspace = true
+zune-jpeg.workspace = true
+png.workspace = true
+jpeg-encoder.workspace = true
+kamadak-exif.workspace = true
+lcms2.workspace = true
+fast_image_resize.workspace = true

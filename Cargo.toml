@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/margin-domain",
+  "crates/margin-media",
+  "crates/margin-render",
+  "crates/margin-io",
+  "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["MarginS"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+indexmap = { version = "2", features = ["serde"] }
+parking_lot = "0.12"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rayon = "1.10"
+bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
+jpeg-encoder = "0.7"
+zune-jpeg = "0.5"
+kamadak-exif = "0.6"
+lcms2 = "6"
+fast_image_resize = "6"
+wgpu = "24"
+pollster = "0.4"
+parley = "0.14"
+fontique = "0.14"
+swash = "0.2"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

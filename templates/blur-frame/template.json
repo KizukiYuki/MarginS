@@ -1,0 +1,88 @@
+{
+  "schema": "margins.frame/1",
+  "id": "blur-frame",
+  "name": "高斯模糊包围边框",
+  "description": "完整保留原图，用同一张照片的放大高斯模糊副本包围四周，底部留出署名区。",
+  "category": "内置",
+  "version": "1.0.0",
+  "canvas": {
+    "background": "#202020",
+    "width": "SW + 2 * side",
+    "height": "SH + top + bottom"
+  },
+  "params": {
+    "sideRatio": {
+      "label": "左右留白", "group": "留白", "type": "ratio", "of": "shortEdge",
+      "default": 0.06, "min": 0.0, "max": 0.2, "step": 0.001
+    },
+    "topRatio": {
+      "label": "顶部留白", "group": "留白", "type": "ratio", "of": "shortEdge",
+      "default": 0.06, "min": 0.0, "max": 0.2, "step": 0.001
+    },
+    "bottomRatio": {
+      "label": "底部署名区", "group": "留白", "type": "ratio", "of": "shortEdge",
+      "default": 0.12, "min": 0.0, "max": 0.3, "step": 0.001
+    },
+    "blurRatio": {
+      "label": "模糊强度", "group": "背景", "type": "ratio", "of": "shortEdge",
+      "default": 0.045, "min": 0.005, "max": 0.12, "step": 0.001,
+      "description": "高斯模糊的等效标准差，按原图短边换算；实际在降采样代理上计算。"
+    },
+    "dim": {
+      "label": "背景明暗", "group": "背景", "type": "number",
+      "default": 0.14, "min": 0.0, "max": 0.4, "step": 0.01,
+      "description": "0 为原始亮度，数值越大背景越暗。"
+    },
+    "captionScale": {
+      "label": "文字大小", "group": "文字", "type": "ratio", "of": "shortEdge",
+      "default": 0.028, "min": 0.01, "max": 0.08, "step": 0.0005
+    },
+    "captionOffsetRatio": {
+      "label": "垂直位置", "group": "文字", "type": "ratio", "of": "canvasHeight",
+      "default": 0.0, "min": -0.03, "max": 0.03, "step": 0.0005
+    }
+  },
+  "vars": {
+    "shortEdge": "min(SW, SH)",
+    "side": "round(shortEdge * sideRatio)",
+    "top": "round(shortEdge * topRatio)",
+    "bottom": "round(shortEdge * bottomRatio)"
+  },
+  "missingPolicy": { "preview": "dash", "export": "blank", "warn": true },
+  "layers": [
+    {
+      "id": "backdrop",
+      "type": "blurred-backdrop",
+      "source": "photo",
+      "blurRadius": "shortEdge * blurRatio",
+      "overscan": 1.12,
+      "dim": "dim",
+      "dimColor": "#000000"
+    },
+    {
+      "id": "photo",
+      "type": "photo",
+      "frame": { "x": "side", "y": "top", "w": "SW", "h": "SH" },
+      "fit": "natural"
+    },
+    {
+      "id": "caption",
+      "type": "text",
+      "text": "{camera}    ×    {author}",
+      "font": {
+        "postscript": "InkFree",
+        "family": "Ink Free",
+        "style": "Regular",
+        "fallback": ["Segoe Print", "Comic Sans MS", "Microsoft YaHei"]
+      },
+      "size": "shortEdge * captionScale",
+      "color": "#FFFFFF",
+      "opacity": 1,
+      "align": "center",
+      "valign": "middle",
+      "box": { "x": 0, "y": "SH + top", "w": "W", "h": "bottom" },
+      "offset": { "x": 0, "y": "H * captionOffsetRatio" },
+      "autoFit": { "enabled": true, "minScale": 0.55, "maxLines": 1 }
+    }
+  ]
+}

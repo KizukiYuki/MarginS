@@ -1,0 +1,69 @@
+{
+  "schema": "margins.frame/1",
+  "id": "cinema-black",
+  "name": "影院黑边 16:9",
+  "description": "按 PSD 参考比例复刻：16:9 纯黑画布、约 2.35:1 宽银幕照片槽，上下留白放署名，可拖动调整构图。",
+  "category": "内置",
+  "version": "1.0.0",
+  "canvas": {
+    "background": "#000000",
+    "width": "round(slotW)",
+    "height": "round(round(slotW) * 9 / 16)"
+  },
+  "params": {
+    "barRatio": {
+      "label": "上下留白", "group": "留白", "type": "ratio", "of": "canvasHeight",
+      "default": 0.12161860049183992, "min": 0.04, "max": 0.25, "step": 0.001
+    },
+    "bottomBarRatio": {
+      "label": "底部留白（单独）", "group": "留白", "type": "ratio", "of": "canvasHeight",
+      "default": 0.12161860049183992, "min": 0.04, "max": 0.25, "step": 0.001,
+      "advanced": true,
+      "description": "解锁上下留白后，单独控制底部留白。"
+    },
+    "captionScale": {
+      "label": "文字大小", "group": "文字", "type": "ratio", "of": "canvasHeight",
+      "default": 0.0335345405767941, "min": 0.015, "max": 0.07, "step": 0.0005
+    },
+    "captionOffsetRatio": {
+      "label": "垂直位置", "group": "文字", "type": "ratio", "of": "canvasHeight",
+      "default": 0.002123854236530293, "min": -0.03, "max": 0.03, "step": 0.0005
+    }
+  },
+  "vars": {
+    "slotAspect": 2.3491876,
+    "slotW": "min(SW, SH * slotAspect)",
+    "barTop": "round(H * barRatio)",
+    "barBottom": "round(H * bottomBarRatio)",
+    "captionSize": "H * captionScale",
+    "captionOffset": "H * captionOffsetRatio"
+  },
+  "missingPolicy": { "preview": "dash", "export": "blank", "warn": true },
+  "layers": [
+    {
+      "id": "photo",
+      "type": "photo",
+      "frame": { "x": 0, "y": "barTop", "w": "W", "h": "H - barTop - barBottom" },
+      "fit": "cover"
+    },
+    {
+      "id": "caption",
+      "type": "text",
+      "text": "{camera}    ×    {author}",
+      "font": {
+        "postscript": "InkFree",
+        "family": "Ink Free",
+        "style": "Regular",
+        "fallback": ["Segoe Print", "Comic Sans MS", "Microsoft YaHei"]
+      },
+      "size": "captionSize",
+      "color": "#FFFFFF",
+      "opacity": 1,
+      "align": "center",
+      "valign": "middle",
+      "box": { "x": 0, "y": "H - barBottom", "w": "W", "h": "barBottom" },
+      "offset": { "x": 0, "y": "captionOffset" },
+      "autoFit": { "enabled": true, "minScale": 0.55, "maxLines": 1 }
+    }
+  ]
+}

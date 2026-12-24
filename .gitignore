@@ -1,0 +1,20 @@
+# Build output
+/target
+/apps/desktop/node_modules
+/apps/desktop/dist
+/apps/desktop/src-tauri/target
+/apps/desktop/src-tauri/gen
+
+# Local test media / scratch
+/test-output
+*.log
+.DS_Store
+Thumbs.db
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local env
+.env
+.env.local

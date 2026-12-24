@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316171b'/%3E%3Crect x='14' y='12' width='36' height='40' rx='3' fill='%23f7f6f2'/%3E%3Crect x='18' y='16' width='28' height='25' fill='%23d98f5c'/%3E%3Crect x='25' y='45' width='14' height='2.5' rx='1' fill='%231e1e22'/%3E%3C/svg%3E" />
+    <title>MarginS</title>
+    <script>
+      // First-frame appearance cache: settings.json remains the source of truth
+      // and corrects this once boot() has loaded it.
+      (function () {
+        var root = document.documentElement;
+        var fontScales = { small: 0.92, standard: 1, large: 1.08, xlarge: 1.16 };
+        var pref = { themeMode: "system", uiScale: 1, uiFontScale: "standard", reduceMotion: false };
+        try {
+          var raw = localStorage.getItem("margins.appearance");
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") {
+              if (parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system") pref.themeMode = parsed.themeMode;
+              if (typeof parsed.uiScale === "number" && isFinite(parsed.uiScale)) pref.uiScale = Math.min(1.5, Math.max(0.8, parsed.uiScale));
+              if (typeof parsed.uiFontScale === "string" && fontScales[parsed.uiFontScale]) pref.uiFontScale = parsed.uiFontScale;
+              pref.reduceMotion = Boolean(parsed.reduceMotion);
+            }
+          }
+        } catch (e) {}
+        var systemDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var systemReduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var resolved = pref.themeMode === "system" ? (systemDark ? "dark" : "light") : pref.themeMode;
+        root.setAttribute("data-theme", resolved);
+        root.style.colorScheme = resolved;
+        root.style.setProperty("--ui-font-scale", String(fontScales[pref.uiFontScale] || 1));
+        root.setAttribute("data-reduce-motion", pref.reduceMotion || systemReduce ? "true" : "false");
+        root.style.background = resolved === "dark" ? "#111214" : "#F4F2EE";
+      })();
+    </script>
+  </head>
+  <body class="bg-surface-app text-content-primary antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
