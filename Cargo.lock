@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "margin-domain"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "indexmap 2.15.0",
  "serde",
@@ -2208,7 +2208,7 @@ dependencies = [
 
 [[package]]
 name = "margin-io"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "margin-domain",
  "serde",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "margin-media"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "bytemuck",
  "fast_image_resize",
@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "margin-render"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "bytemuck",
  "fontique",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "margins"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "margin-domain",

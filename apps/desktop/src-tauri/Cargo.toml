@@ -1,6 +1,6 @@
 [package]
 name = "margins"
-version = "0.1.0"
+version = "0.1.5"
 description = "MarginS — 相机照片边框与署名工具"
 authors = ["MarginS"]
 edition = "2021"
