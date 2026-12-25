@@ -288,7 +288,7 @@ impl TextEngine {
 
         // Pass 1: measure the actual ink bounds so `center`/`middle` align
         // visible pixels (not typographic side bearings) to the box centre.
-        // This is what makes the PSD caption land on the reference position
+        // Keep caption ink centered at the template reference position
         // regardless of the font's ascent/descent metrics.
         {
             let measure_render = Render::new(&[Source::Outline]);

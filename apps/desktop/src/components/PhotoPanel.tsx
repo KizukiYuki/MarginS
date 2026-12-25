@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { cameraKey, clampComposition, DEFAULT_COMPOSITION, useAppStore } from "../store/useAppStore";
+import { isDefaultCropComposition } from "../lib/cropGeometry";
 import { formatBytes } from "../lib/templates";
 import type { PhotoMetadata, PhotoResolved } from "../types";
 import { Slider, Tooltip } from "./ui";
@@ -73,8 +74,14 @@ export default function PhotoPanel() {
   const commitInteraction = useAppStore((s) => s.commitInteraction);
   const resetComposition = useAppStore((s) => s.resetComposition);
   const applyCompositionToAll = useAppStore((s) => s.applyCompositionToAll);
+  const enterCrop = useAppStore((s) => s.enterCrop);
+  const commitCropDraft = useAppStore((s) => s.commitCropDraft);
+  const cropActiveForPhoto = useAppStore((s) => Boolean(s.cropDraft && s.cropDraft.path === s.activePath));
   const updateCameraAlias = useAppStore((s) => s.updateCameraAlias);
   const clearCameraAlias = useAppStore((s) => s.clearCameraAlias);
+  const lensAliases = useAppStore((s) => s.lensAliases);
+  const updateLensAlias = useAppStore((s) => s.updateLensAlias);
+  const clearLensAlias = useAppStore((s) => s.clearLensAlias);
   const closeActivePhoto = useAppStore((s) => s.closeActivePhoto);
 
   if (!photo || !template) {
@@ -88,11 +95,10 @@ export default function PhotoPanel() {
   const scaledWarning = layout?.warnings.find((w) => w.code === "canvasScaled");
   const key = cameraKey(photo);
   const alias = cameraAliases[key] ?? "";
+  const lensKey = (photo.metadata.lens ?? "").trim().toUpperCase();
+  const lensAlias = lensAliases[lensKey] ?? "";
   const exif = exifRows(photo.metadata);
-  const compIsDefault =
-    Math.abs(composition.zoom - 1) < 0.001 &&
-    Math.abs(composition.centerX - 0.5) < 0.001 &&
-    Math.abs(composition.centerY - 0.5) < 0.001;
+  const compIsDefault = isDefaultCropComposition(composition);
 
   return (
     <div className="space-y-4">
@@ -129,6 +135,30 @@ export default function PhotoPanel() {
             <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {scaledWarning.message}
           </div>
         ) : null}
+      </div>
+
+      {/* Crop & straighten entry (works for natural and cover templates) */}
+      <div className="space-y-3 border border-line bg-surface-app p-4">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-2 text-ui-body font-semibold text-content-strong">
+            <Crop size={14} className="text-accent-text" /> 裁切与拉直
+          </span>
+          {(composition.angle ?? 0) !== 0 || composition.cropRatio != null ? (
+            <span className="chip-muted">
+              {composition.cropRatio ? `${composition.cropRatio.toFixed(2)}:1` : "比例"} · {((composition.angle ?? 0) >= 0 ? "+" : "")}{(composition.angle ?? 0).toFixed(1)}°
+            </span>
+          ) : null}
+        </div>
+        <p className="text-ui-caption leading-relaxed text-content-muted">
+          按比例裁切、无级角度微调与框内取景实时预览；全程无损处理，不修改原图。
+        </p>
+        <button
+          type="button"
+          className={cropActiveForPhoto ? "btn-primary w-full" : "btn-secondary w-full"}
+          onClick={() => (cropActiveForPhoto ? commitCropDraft() : enterCrop(photo.path))}
+        >
+          {cropActiveForPhoto ? "完成当前裁切（Enter）" : "进入画布裁切与旋转（R）"}
+        </button>
       </div>
 
       {/* Composition */}
@@ -196,16 +226,16 @@ export default function PhotoPanel() {
       ) : (
         <div className="rounded-2xl border border-line/80 bg-surface-panel/75 p-3.5">
           <div className="flex items-center gap-2 text-ui-body font-semibold text-content-primary">
-            <Frame size={13} className="text-success" /> 完整保留原图，无裁切
+            <Frame size={13} className="text-accent-text" /> {compIsDefault ? "完整保留原图" : "自定义裁切构图已生效"}
           </div>
           <p className="mt-1.5 text-ui-caption leading-relaxed text-content-muted">
-            当前边框会把 {photo.width}×{photo.height} 的原图按 1:1 原始像素放进画布，只在四周增加留白，因此不需要调整构图，也不会裁掉任何内容。
+            {compIsDefault
+              ? `默认将 ${photo.width}×${photo.height} 的原图放进画布并四周留白。`
+              : "白边与画布已按裁切后的比例重新包裹；文字与拍摄参数不会随裁切丢失。"}
           </p>
-          <div className="mt-2.5 flex items-center justify-between rounded-xl border border-line/60 bg-surface-app/50 px-3 py-2 text-ui-caption text-content-muted">
-            <span>原始像素保留</span>
-            <span className="font-mono text-content-secondary">
-              {photo.width}×{photo.height} → {layout ? `${Math.round(((photo.width * photo.height) / (layout.naturalCanvas.width * layout.naturalCanvas.height)) * 100)}%` : "—"} 画面占比
-            </span>
+          <div className="mt-2.5 flex items-center justify-between border border-line bg-surface-panel px-3 py-2 text-ui-caption text-content-muted">
+            <span>当前取景缩放</span>
+            <span className="font-mono text-content-secondary">{Math.round(composition.zoom * 100)}%</span>
           </div>
         </div>
       )}
@@ -255,6 +285,34 @@ export default function PhotoPanel() {
           </div>
         ) : null}
       </div>
+
+      {photo.metadata.lens ? (
+        <div className="space-y-2 border border-line bg-surface-app p-4">
+          <div className="flex items-center justify-between">
+            <label className="text-ui-body font-semibold text-content-strong" htmlFor="lens-alias">
+              镜头显示名（{"{lens}"}）
+            </label>
+            {lensAlias ? (
+              <button type="button" className="text-ui-caption text-content-muted hover:text-accent-text" onClick={() => clearLensAlias(lensKey)}>
+                清除覆盖
+              </button>
+            ) : null}
+          </div>
+          <input
+            id="lens-alias"
+            type="text"
+            className="field"
+            value={lensAlias}
+            onChange={(e) => updateLensAlias(lensKey, e.target.value)}
+            placeholder={photo.metadata.lens}
+            maxLength={60}
+            spellCheck={false}
+          />
+          <div className="text-ui-caption leading-relaxed text-content-muted">
+            原始镜头名：<span className="font-mono">{photo.metadata.lens}</span>。{"{lensRaw}"} 始终保留原始完整字符串；别名留空则使用精简词典。
+          </div>
+        </div>
+      ) : null}
 
       {/* EXIF read-only summary */}
       <div className="space-y-2 rounded-2xl border border-line/80 bg-surface-panel/75 p-3.5">

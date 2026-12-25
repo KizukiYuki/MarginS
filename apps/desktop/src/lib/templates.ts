@@ -160,7 +160,7 @@ export function makeCustomTemplate(
   next.version = "1.0.0";
   for (const [key, spec] of Object.entries(next.params)) {
     const v = params[key];
-    // Preserve the exact current value (e.g. PSD-derived 0.1216186…) instead of
+    // Preserve the exact current value (e.g. template default 0.1216186…) instead of
     // snapping to the slider step grid; snapping would shift the saved template.
     spec.default = typeof v === "number" && Number.isFinite(v) ? Math.min(spec.max, Math.max(spec.min, v)) : spec.default;
   }
@@ -190,4 +190,14 @@ export function formatRemaining(ms: number | null | undefined): string {
 
 export function cameraKey(photo: PhotoInfo): string {
   return `${(photo.metadata.make ?? "").trim().toUpperCase()}|${(photo.metadata.model ?? "").trim().toUpperCase()}`;
+}
+
+/** Replace the first common caption separator (`×`, `|`, `·`, `—`) with `sep`. */
+export function replaceCaptionSeparator(text: string, sep: string): string {
+  const pattern = /\s*[×|·—]\s*/;
+  if (pattern.test(text)) return text.replace(pattern, ` ${sep} `);
+  if (text.includes("{camera}") && text.includes("{author}")) {
+    return text.replace("{camera}", "{camera} ").replace("{author}", `${sep} {author}`);
+  }
+  return text.trim() ? `${text.trim()} ${sep} ` : ` ${sep} `;
 }

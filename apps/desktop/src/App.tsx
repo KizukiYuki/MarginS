@@ -30,14 +30,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 function Splash() {
   return (
     <div className="checker-bg relative flex h-full w-full flex-col items-center justify-center overflow-hidden">
-      <div className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-accent/[0.07] blur-3xl" />
-      <div className="relative flex flex-col items-center gap-5">
-        <img src={iconUrl} alt="MarginS" className="h-20 w-20 rounded-[22px] shadow-panel" draggable={false} />
+      <div className="relative flex flex-col items-center gap-6">
+        <img src={iconUrl} alt="MarginS" className="h-16 w-16 border border-line" draggable={false} />
         <div className="text-center">
-          <div className="text-ui-splash font-semibold tracking-[-0.02em] text-content-strong">MarginS</div>
-          <div className="mt-1 text-ui-micro font-medium uppercase tracking-[0.28em] text-content-faint">Photo Frames</div>
+          <div className="serif-heading text-[40px] leading-[1.2] text-content-strong">MarginS</div>
+          <div className="mt-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-content-muted">Quiet Photo Frames</div>
         </div>
-        <div className="mt-2 flex items-center gap-2 rounded-full border border-line/80 bg-surface-panel/80 px-3.5 py-1.5 text-ui-small text-content-secondary">
+        <div className="mt-2 flex items-center gap-2.5 border border-line bg-surface-app px-5 py-2.5 text-ui-small text-content-secondary">
           <Loader2 size={13} className="spin-slow text-accent-text" />
           正在准备系统字体与渲染引擎…
         </div>
@@ -187,6 +186,19 @@ export default function App() {
       if (!store.hydrated) return;
       if (store.exitConfirmOpen) return;
 
+      if (store.cropDraft && !mod) {
+        if (key === "escape") {
+          e.preventDefault();
+          store.cancelCropDraft();
+          return;
+        }
+        if (key === "enter" && !editing) {
+          e.preventDefault();
+          store.commitCropDraft();
+          return;
+        }
+      }
+
       if (mod && key === ",") {
         e.preventDefault();
         store.toggleSettings();
@@ -219,6 +231,11 @@ export default function App() {
         if (useAppStore.getState().photos.length > 0) useAppStore.getState().openExportPanel();
         return;
       }
+      if (mod && key === "v" && !editing) {
+        e.preventDefault();
+        void store.pasteFromClipboard();
+        return;
+      }
       if (store.galleryOpen || store.exportOpen || store.settingsOpen || store.exitConfirmOpen) return;
 
       if (mod && key === "z" && !e.shiftKey) {
@@ -236,14 +253,16 @@ export default function App() {
       if (mod && (key === "=" || key === "+" || key === "-")) {
         if (editing) return;
         e.preventDefault();
-        const view = store.canvasView;
-        const current = view.fit ? 0.5 : view.zoom;
-        // Fit scale is owned by the canvas; use store zoom only when not fit.
-        const factor = key === "-" ? 1 / 1.25 : 1.25;
-        if (!view.fit) store.setZoomValue(current * factor);
+        store.stepZoom(key === "-" ? 1 / 1.25 : 1.25);
         return;
       }
       if (editing) return;
+      if (key === "r" && !mod) {
+        e.preventDefault();
+        if (store.cropDraft) store.commitCropDraft();
+        else store.enterCrop();
+        return;
+      }
       if (e.key === "Delete" && store.activePath) {
         e.preventDefault();
         store.removePhoto(store.activePath);
@@ -278,7 +297,7 @@ export default function App() {
         <EmptyState />
       ) : (
         <main className="flex min-h-0 flex-1">
-          {photosCount > 1 ? <PhotoSidebar /> : null}
+          {photosCount > 0 ? <PhotoSidebar /> : null}
           <CanvasStage />
           <RightPanel />
         </main>
@@ -292,13 +311,13 @@ export default function App() {
       <PersistenceBridge />
 
       {dragActive ? (
-        <div className="pointer-events-none fixed inset-0 z-[140] flex items-center justify-center bg-black/55 backdrop-blur-[3px]">
-          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-accent/80 bg-surface-panel/95 px-12 py-10 shadow-panel">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-accent-text">
+        <div className="pointer-events-none fixed inset-0 z-[140] flex items-center justify-center bg-black/35">
+          <div className="flex flex-col items-center gap-4 border-2 border-dashed border-accent bg-surface-app px-16 py-12">
+            <div className="flex h-12 w-12 items-center justify-center border border-line text-accent-text">
               <UploadCloud size={28} />
             </div>
             <div className="text-ui-title font-semibold text-content-strong">松开鼠标添加照片</div>
-            <div className="text-ui-small text-content-muted">支持 JPG / PNG 文件或文件夹，会自动跳过不支持的文件</div>
+            <div className="text-ui-small text-content-muted">支持 JPG / PNG / WebP / TIFF / HEIC 文件或文件夹，会自动跳过不支持的文件</div>
           </div>
         </div>
       ) : null}

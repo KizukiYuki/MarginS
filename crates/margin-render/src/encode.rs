@@ -42,6 +42,7 @@ pub fn encode_preview_jpeg(
 pub enum ExportFormat {
     Jpeg,
     Png,
+    Webp,
 }
 
 /// Encode an exported opaque RGBA8 frame. JPEG uses quality 95 / 4:4:4; PNG
@@ -52,6 +53,17 @@ pub fn encode_export(
     height: u32,
     format: ExportFormat,
 ) -> Result<Vec<u8>, RenderError> {
+    encode_export_with_quality(rgba, width, height, format, 95)
+}
+
+/// Encode an exported frame with a caller-supplied JPEG quality (1–100).
+pub fn encode_export_with_quality(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    format: ExportFormat,
+    jpeg_quality: u8,
+) -> Result<Vec<u8>, RenderError> {
     if width == 0 || height == 0 {
         return Err(RenderError::InvalidTarget(width, height));
     }
@@ -59,7 +71,8 @@ pub fn encode_export(
         return Err(RenderError::Stage("导出 RGBA 缓冲区长度不匹配".into()));
     }
     match format {
-        ExportFormat::Jpeg => encode_preview_jpeg(rgba, width, height, 95),
+        ExportFormat::Jpeg => encode_preview_jpeg(rgba, width, height, jpeg_quality.clamp(1, 100)),
+        ExportFormat::Webp => encode_webp_lossy(rgba, width, height, jpeg_quality),
         ExportFormat::Png => {
             let mut out = Vec::new();
             {
@@ -80,4 +93,19 @@ pub fn encode_export(
             Ok(out)
         }
     }
+}
+
+fn encode_webp_lossy(rgba: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, RenderError> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = image_webp::WebPEncoder::new(&mut out);
+        let mut params = image_webp::EncoderParams::default();
+        params.use_lossy = true;
+        params.lossy_quality = quality.clamp(1, 100);
+        encoder.set_params(params);
+        encoder
+            .encode(rgba, width, height, image_webp::ColorType::Rgba8)
+            .map_err(|e| RenderError::Stage(format!("WebP 编码失败：{e}")))?;
+    }
+    Ok(out)
 }

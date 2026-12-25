@@ -66,11 +66,20 @@ impl SceneRenderer {
         self.text.catalog()
     }
 
+    /// Replace the font catalog and rebuild Parley's FontContext so newly
+    /// installed fonts are picked up without restarting the GPU device.
+    pub fn set_catalog(&mut self, catalog: FontCatalog) {
+        self.text = crate::text::TextEngine::new(catalog);
+    }
+
     /// Render a solved scene. Text layers are rasterized at the target scale
     /// with Swash, then composited by wgpu.
     pub fn render(&mut self, input: RenderInput<'_>) -> Result<SceneRenderOutput, RenderError> {
         if input.target_width == 0 || input.target_height == 0 {
-            return Err(RenderError::InvalidTarget(input.target_width, input.target_height));
+            return Err(RenderError::InvalidTarget(
+                input.target_width,
+                input.target_height,
+            ));
         }
         let t0 = std::time::Instant::now();
         let scale_x = input.target_width as f64 / input.layout.canvas.width.max(1) as f64;

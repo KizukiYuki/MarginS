@@ -108,6 +108,7 @@ export interface PhotoMetadata {
   make?: string | null;
   model?: string | null;
   lens?: string | null;
+  lensOverride?: string | null;
   focalLength?: number | null;
   fNumber?: number | null;
   exposureTime?: number | null;
@@ -124,12 +125,13 @@ export interface PhotoInfo {
   width: number;
   height: number;
   metadata: PhotoMetadata;
-  format: "jpeg" | "png";
+  format: "jpeg" | "png" | "webp" | "tiff" | "heic";
   fileSize: number;
   modifiedMs: number;
   iccConverted: boolean;
   hasAlpha: boolean;
   warnings: string[];
+  thumbnailPath?: string | null;
 }
 
 export interface ImportSkipped {
@@ -150,6 +152,8 @@ export interface Composition {
   zoom: number;
   centerX: number;
   centerY: number;
+  angle?: number;
+  cropRatio?: number | null;
 }
 
 export interface TextOverrides {
@@ -191,6 +195,7 @@ export interface CoverTransform {
   srcY: number;
   srcW: number;
   srcH: number;
+  quadSrc?: Array<[number, number]> | null;
 }
 
 export interface ResolvedText {
@@ -316,9 +321,11 @@ export interface PreviewHeader {
 export interface PreviewRequest {
   revision: number;
   photoPath: string;
-  scene: SceneRequest;
+  templateKey?: string;
+  scene: Omit<SceneRequest, "template"> & { template?: Template };
   maxWidth: number;
   maxHeight: number;
+  neighborPaths?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +348,7 @@ export interface FontListResponse {
   fonts: SystemFont[];
   inkFree: boolean;
   count: number;
+  generation: number;
 }
 
 export interface GpuInfo {
@@ -391,16 +399,29 @@ export interface SaveTemplateRequest {
 
 export interface ExportItem {
   path: string;
-  scene: SceneRequest;
+  scene: Omit<SceneRequest, "template"> & { template?: Template };
 }
+
+export type ExportNamingMode = "template" | "original" | "custom";
+export type ExportSizeMode = "original" | "preset" | "custom" | "targetSize";
+export type ExportPresetId = "xiaohongshu" | "xiaohongshu34" | "moments2048" | "moments3000" | "instagram";
+export type ExportScope = "all" | "filtered" | "active";
+export type PhotoFilter = "all" | "landscape" | "portrait" | "noExif" | "custom";
 
 export interface ExportRequest {
   items: ExportItem[];
+  template?: Template;
   dir: string;
-  format: "jpeg" | "png";
+  format: "jpeg" | "png" | "webp";
   templateName: string;
   preserveCamera?: boolean;
   preserveCopyright?: boolean;
+  maxDimension?: number | null;
+  maxWidth?: number | null;
+  targetBytes?: number | null;
+  jpegQuality?: number;
+  namingMode?: ExportNamingMode;
+  namingTemplate?: string;
 }
 
 export interface ExportItemResult {
@@ -488,10 +509,18 @@ export interface PersistedSettings {
   recentFontIds: string[];
   favoriteFontIds: string[];
   exportDir: string;
-  exportFormat: "jpeg" | "png";
+  exportFormat: "jpeg" | "png" | "webp";
+  exportSizeMode: ExportSizeMode;
+  exportPresetId: ExportPresetId;
+  customMaxDimension: number;
+  targetSizeMb: number;
+  jpegQuality: number;
+  namingMode: ExportNamingMode;
+  namingTemplate: string;
   preserveCamera: boolean;
   preserveCopyright: boolean;
   cameraAliases: Record<string, string>;
+  lensAliases: Record<string, string>;
   confirmOnClose: boolean;
   restorePhotosOnLaunch: boolean;
   themeMode: ThemeMode;

@@ -4,19 +4,20 @@
 mod decode;
 mod exif_meta;
 mod exif_write;
+pub(crate) mod heic;
 mod icc;
 mod resize;
 
 pub use decode::{
-    apply_orientation, decode_bytes, decode_file, sniff_format, DecodedBytes, DecodedPhoto,
+    apply_orientation, decode_bytes, decode_file, decode_jpeg_proxy, sniff_format, DecodedBytes, DecodedPhoto,
     ImageFormat, PhotoInfo,
 };
-pub use exif_meta::read_exif_metadata;
-pub use exif_write::{build_exif_tiff, inject_jpeg_exif, inject_png_exif};
+pub use exif_meta::{read_exif_metadata, read_exif_tiff_bytes};
+pub use exif_write::{build_exif_tiff, inject_jpeg_exif, inject_png_exif, inject_webp_exif};
 pub use icc::{extract_jpeg_icc, extract_png_icc, is_srgb_profile};
 pub use resize::{
     composite_over, encode_jpeg_rgb, encode_png_rgba, lanczos_resize, make_thumbnail_jpeg,
-    resize_cover_crop,
+    render_photo_crop_pixels, resize_cover_crop,
 };
 
 use thiserror::Error;
@@ -25,7 +26,7 @@ use thiserror::Error;
 pub enum MediaError {
     #[error("无法读取文件：{0}")]
     Io(String),
-    #[error("不支持的图片格式：{0}（首版仅支持 JPG/JPEG 与 PNG）")]
+    #[error("不支持的图片格式：{0}（支持 JPG、PNG、WebP、TIFF 与 HEIC）")]
     UnsupportedFormat(String),
     #[error("图片解码失败：{0}")]
     Decode(String),
@@ -108,8 +109,62 @@ mod tests {
     }
 
     #[test]
+    fn webp_lossless_roundtrip_decodes() {
+        use image::ImageEncoder;
+        let rgba = image::RgbaImage::from_raw(
+            4,
+            3,
+            vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 200, 150, 100, 255,
+            ]
+            .into_iter()
+            .cycle()
+            .take(4 * 3 * 4)
+            .collect(),
+        )
+        .unwrap();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::codecs::webp::WebPEncoder::new_lossless(&mut buf)
+            .write_image(rgba.as_raw(), 4, 3, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let decoded = decode_bytes(buf.get_ref()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 3));
+        assert_eq!(decoded.format, ImageFormat::Webp);
+        assert_eq!(decoded.pixels, rgba.into_raw());
+    }
+
+    #[test]
+    fn tiff_roundtrip_decodes() {
+        let rgba = image::RgbaImage::from_raw(
+            3,
+            2,
+            vec![
+                10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 11, 22, 33, 255, 44, 55, 66,
+                255, 77, 88, 99, 255,
+            ],
+        )
+        .unwrap();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(rgba.clone())
+            .write_to(&mut buf, image::ImageFormat::Tiff)
+            .unwrap();
+        let decoded = decode_bytes(buf.get_ref()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (3, 2));
+        assert_eq!(decoded.format, ImageFormat::Tiff);
+        assert_eq!(decoded.pixels, rgba.into_raw());
+    }
+
+    #[test]
     fn rejects_unsupported_extension() {
-        let err = sniff_format(b"RIFFxxxxWEBP", Some(std::path::Path::new("a.webp"))).unwrap_err();
+        let err = sniff_format(b"AVIF", Some(std::path::Path::new("a.avif"))).unwrap_err();
         assert!(matches!(err, MediaError::UnsupportedFormat(_)));
+        assert_eq!(
+            sniff_format(b"RIFFxxxxWEBP", Some(std::path::Path::new("a.webp"))).unwrap(),
+            ImageFormat::Webp
+        );
+        assert_eq!(
+            sniff_format(&[b'I', b'I', 42, 0], None).unwrap(),
+            ImageFormat::Tiff
+        );
     }
 }

@@ -2,7 +2,7 @@
   "schema": "margins.frame/1",
   "id": "white-paper",
   "name": "纯白相纸边框",
-  "description": "纯白底色、完整保留原图，四周留白并加宽底部签名区，像一张刚打印出来的相纸。",
+  "description": "纯白底色、完整保留原图，四周留白并加宽底部署名区，像一张刚打印出来的相纸。",
   "category": "内置",
   "version": "1.0.0",
   "canvas": {

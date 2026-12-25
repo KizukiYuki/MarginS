@@ -6,8 +6,10 @@ import type {
   ExportSummary,
   FontListResponse,
   ImportOutcome,
+  PhotoInfo,
   PreviewHeader,
   PreviewRequest,
+  SceneRequest,
   SaveTemplateRequest,
   SessionFile,
   PersistedSettings,
@@ -73,7 +75,7 @@ export function parsePreviewPacket(buffer: ArrayBuffer): ParsedPreviewPacket | n
 export const bridge = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   getFonts: () => invoke<FontListResponse>("get_fonts"),
-  rescanFonts: () => invoke<FontListResponse>("get_fonts"),
+  rescanFonts: () => invoke<FontListResponse>("rescan_fonts"),
 
   async renderPreview(request: PreviewRequest): Promise<ParsedPreviewPacket | null> {
     const buffer = await invokeBinary("render_preview", { request });
@@ -88,6 +90,9 @@ export const bridge = {
   },
 
   forgetPhoto: (path: string) => invoke<void>("forget_photo", { path }),
+  copyPhotoToClipboard: (path: string, scene: SceneRequest, maxDimension = 2560) =>
+    invoke<void>("copy_photo_to_clipboard", { path, scene, maxDimension }),
+  readClipboardImage: () => invoke<PhotoInfo>("read_clipboard_image"),
   getPhotoInfo: (path: string) => invoke<import("../types").PhotoInfo | null>("get_photo_info", { path }),
 
   exportPhotos: (request: ExportRequest) => invoke<ExportSummary>("export_photos", { request }),

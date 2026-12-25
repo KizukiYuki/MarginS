@@ -18,3 +18,7 @@ jpeg-encoder.workspace = true
 kamadak-exif.workspace = true
 lcms2.workspace = true
 fast_image_resize.workspace = true
+image.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }

@@ -25,20 +25,16 @@ fn ascii_to_string(field: &exif::Field) -> Option<String> {
 
 fn value_to_f64(v: &Value) -> Option<f64> {
     match v {
-        Value::Rational(items) => items.first().and_then(|r| {
-            if r.denom == 0 {
-                None
-            } else {
-                Some(r.to_f64())
-            }
-        }),
-        Value::SRational(items) => items.first().and_then(|r| {
-            if r.denom == 0 {
-                None
-            } else {
-                Some(r.to_f64())
-            }
-        }),
+        Value::Rational(items) => {
+            items
+                .first()
+                .and_then(|r| if r.denom == 0 { None } else { Some(r.to_f64()) })
+        }
+        Value::SRational(items) => {
+            items
+                .first()
+                .and_then(|r| if r.denom == 0 { None } else { Some(r.to_f64()) })
+        }
         Value::Byte(items) => items.first().map(|v| *v as f64),
         Value::Short(items) => items.first().map(|v| *v as f64),
         Value::Long(items) => items.first().map(|v| *v as f64),
@@ -63,12 +59,23 @@ fn value_to_u16(v: &Value) -> Option<u16> {
 /// Unreadable or missing EXIF is not an error: orientation defaults to 1 and
 /// metadata fields remain `None`.
 pub fn read_exif_metadata(bytes: &[u8]) -> (PhotoMetadata, u16) {
+    let mut cursor = std::io::Cursor::new(bytes);
+    match Reader::new().read_from_container(&mut cursor) {
+        Ok(exif) => extract_exif_metadata(&exif),
+        Err(_) => (PhotoMetadata::default(), 1),
+    }
+}
+
+pub fn read_exif_tiff_bytes(bytes: &[u8]) -> (PhotoMetadata, u16) {
+    match Reader::new().read_raw(bytes.to_vec()) {
+        Ok(exif) => extract_exif_metadata(&exif),
+        Err(_) => (PhotoMetadata::default(), 1),
+    }
+}
+
+fn extract_exif_metadata(exif: &exif::Exif) -> (PhotoMetadata, u16) {
     let mut meta = PhotoMetadata::default();
     let mut orientation = 1u16;
-    let mut cursor = std::io::Cursor::new(bytes);
-    let Ok(exif) = Reader::new().read_from_container(&mut cursor) else {
-        return (meta, orientation);
-    };
 
     if let Some(field) = exif.get_field(Tag::Orientation, In::PRIMARY) {
         if let Some(o) = value_to_u16(&field.value) {

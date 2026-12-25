@@ -3,15 +3,18 @@
 
 pub mod camera;
 pub mod expr;
+pub mod lens;
 pub mod metadata;
 pub mod scene;
 pub mod template;
 pub mod variables;
 
 pub use camera::{camera_display, normalize_camera};
+pub use lens::{lens_display, simplify_lens};
 pub use metadata::PhotoMetadata;
 pub use scene::{
-    cover_transform, solve_scene, CanvasSize, Composition, CoverTransform, FontRequest,
+    cover_transform, cover_window_ratio, is_default_composition, normalize_angle_degrees, solve_scene,
+    CanvasSize, Composition, CoverTransform, FontRequest,
     LayoutWarning, RectF, ResolvedLayer, ResolvedParam, SceneRequest, SolvedLayout, SolveError,
     SourceSize, TextOverrides,
 };
@@ -163,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn cinema_psd_geometry_and_text_match() {
+    fn cinema_geometry_and_text_match() {
         let mut r = req("cinema-black", 7952, 5304);
         r.metadata = PhotoMetadata {
             make: Some("SONY".into()),
@@ -211,7 +214,7 @@ mod tests {
     #[test]
     fn cover_transform_respects_zoom_and_center() {
         let mut r = req("cinema-black", 6000, 4000);
-        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 0.5 };
+        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 0.5, ..Default::default() };
         let l = solve_scene(&r).unwrap();
         let cover = l.layers.iter().find_map(|x| match x {
             ResolvedLayer::Photo { cover, .. } => *cover,
@@ -222,7 +225,7 @@ mod tests {
         assert!((cover.src_h - 2555.0).abs() < 0.1);
         assert!((cover.src_y - (4000.0 - cover.src_h) / 2.0).abs() < 0.1);
         // Shift to the bottom edge.
-        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 1.0 };
+        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 1.0, ..Default::default() };
         let l = solve_scene(&r).unwrap();
         let cover = l.layers.iter().find_map(|x| match x {
             ResolvedLayer::Photo { cover, .. } => *cover,

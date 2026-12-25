@@ -1,6 +1,18 @@
-import { Download, FolderPlus, ImagePlus, Loader2, Moon, Redo2, Settings, Sun, Undo2, X } from "lucide-react";
+import {
+  ClipboardCopy,
+  ClipboardPaste,
+  Download,
+  FolderPlus,
+  ImagePlus,
+  Loader2,
+  Moon,
+  Redo2,
+  Settings,
+  Sun,
+  Undo2,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import iconUrl from "../assets/icon.png";
 import { resolveTheme } from "../lib/appearance";
 import { pickFolder, pickPhotos } from "../lib/dialogs";
 import { useAppStore } from "../store/useAppStore";
@@ -8,7 +20,7 @@ import { Tooltip } from "./ui";
 
 function useSystemPrefersDark(): boolean {
   const [dark, setDark] = useState(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return true;
+    if (typeof window === "undefined" || !window.matchMedia) return false;
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
   useEffect(() => {
@@ -23,8 +35,11 @@ function useSystemPrefersDark(): boolean {
 
 export default function TopBar() {
   const photosCount = useAppStore((s) => s.photos.length);
-  const canUndo = useAppStore((s) => s.past.length > 0);
-  const canRedo = useAppStore((s) => s.future.length > 0);
+  const past = useAppStore((s) => s.past);
+  const future = useAppStore((s) => s.future);
+  const undoLabel = useAppStore((s) => s.past[s.past.length - 1]?.label);
+  const redoLabel = useAppStore((s) => s.future[0]?.label);
+  const lastHistoryNotice = useAppStore((s) => s.lastHistoryNotice);
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
   const importPaths = useAppStore((s) => s.importPaths);
@@ -32,11 +47,14 @@ export default function TopBar() {
   const openExportPanel = useAppStore((s) => s.openExportPanel);
   const exportRunning = useAppStore((s) => s.exportRunning);
   const exportProgress = useAppStore((s) => s.exportProgress);
-  const exportOpen = useAppStore((s) => s.exportOpen);
   const closeActivePhoto = useAppStore((s) => s.closeActivePhoto);
   const openSettings = useAppStore((s) => s.openSettings);
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
+  const copyActiveToClipboard = useAppStore((s) => s.copyActiveToClipboard);
+  const pasteFromClipboard = useAppStore((s) => s.pasteFromClipboard);
+  const clipboardBusy = useAppStore((s) => s.clipboardBusy);
+  const activePath = useAppStore((s) => s.activePath);
   const systemDark = useSystemPrefersDark();
   const resolvedTheme = resolveTheme(themeMode, systemDark);
 
@@ -51,70 +69,104 @@ export default function TopBar() {
   };
 
   const toggleTheme = () => {
-    // In "system" mode this explicitly switches to the opposite fixed mode.
     setThemeMode(resolvedTheme === "dark" ? "light" : "dark");
   };
 
+  const canUndo = past.length > 0;
+  const canRedo = future.length > 0;
+
   return (
-    <header className="relative z-30 flex min-h-[56px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line/80 bg-surface-app/95 px-4 py-1.5">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex items-center gap-2.5">
-          <img src={iconUrl} alt="MarginS" className="h-8 w-8 rounded-[9px] shadow-float" draggable={false} />
-          <div className="leading-tight">
-            <div className="text-ui-title font-semibold tracking-[-0.01em] text-content-strong">MarginS</div>
-            <div className="text-ui-micro font-medium uppercase tracking-[0.2em] text-content-faint">Photo Frames</div>
-          </div>
+    <header className="relative z-30 flex min-h-[68px] shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line bg-surface-app px-6 py-3">
+      <div className="flex min-w-0 items-center gap-6">
+        <div className="flex items-baseline gap-3">
+          <span className="serif-heading text-[24px] tracking-[-0.02em] text-content-strong">MarginS</span>
+          <span className="hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-content-faint xl:inline">
+            Quiet Frames
+          </span>
         </div>
-        <div className="mx-1 hidden h-5 w-px bg-line sm:block" />
-        <div className="flex items-center gap-1">
-          <Tooltip content="添加照片（Ctrl+O）">
-            <button type="button" className="btn-secondary min-h-[32px] px-2.5 text-ui-small" onClick={addPhotos} disabled={importing}>
+
+        <div className="hidden h-5 w-px bg-line md:block" />
+
+        <div className="flex items-center gap-2">
+          <Tooltip content="添加照片（Ctrl+O），支持 JPG / PNG / WebP / TIFF">
+            <button type="button" className="btn-secondary min-h-[36px] px-3.5 py-1.5" onClick={() => void addPhotos()} disabled={importing}>
               {importing ? <Loader2 size={14} className="spin-slow" /> : <ImagePlus size={14} />}
-              <span className="hidden sm:inline">{importing ? "正在读取…" : "添加照片"}</span>
+              <span className="hidden sm:inline">{importing ? "正在读取…" : "导入照片"}</span>
             </button>
           </Tooltip>
           <Tooltip content="添加文件夹（Ctrl+Shift+O）">
-            <button type="button" className="icon-btn" onClick={addFolder} disabled={importing} aria-label="添加文件夹">
+            <button type="button" className="icon-btn" onClick={() => void addFolder()} disabled={importing} aria-label="添加文件夹">
               <FolderPlus size={16} />
             </button>
           </Tooltip>
+          <Tooltip content="从剪贴板粘贴图片（Ctrl+V），截图或复制的图片会临时落盘加入会话">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void pasteFromClipboard()}
+              disabled={clipboardBusy}
+              aria-label="从剪贴板粘贴图片"
+            >
+              {clipboardBusy ? <Loader2 size={15} className="spin-slow" /> : <ClipboardPaste size={16} />}
+            </button>
+          </Tooltip>
           {photosCount > 0 ? (
-            <Tooltip content="关闭当前图片（Ctrl+W，不删除原文件）">
-              <button
-                type="button"
-                className="btn-ghost min-h-[32px] px-2.5 text-ui-small"
-                onClick={() => void closeActivePhoto()}
-                aria-label="关闭图片"
-              >
-                <X size={14} />
-                <span className="hidden lg:inline">关闭图片</span>
-              </button>
-            </Tooltip>
+            <>
+              <Tooltip content="复制成品到剪贴板（长边 ≤ 2560，可直接粘贴到微信）">
+                <button
+                  type="button"
+                  className="btn-ghost min-h-[36px] px-3 py-1.5"
+                  onClick={() => void copyActiveToClipboard()}
+                  disabled={!activePath || clipboardBusy}
+                >
+                  <ClipboardCopy size={15} />
+                  <span className="hidden xl:inline">复制成品</span>
+                </button>
+              </Tooltip>
+              <Tooltip content="关闭当前图片（Ctrl+W，不修改原文件）">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => void closeActivePhoto()}
+                  aria-label="关闭当前图片"
+                >
+                  <X size={16} />
+                </button>
+              </Tooltip>
+            </>
           ) : null}
         </div>
-        {photosCount > 0 ? <span className="chip-muted ml-1 hidden md:inline-flex">照片 {photosCount} 张</span> : null}
+
+        {photosCount > 0 ? (
+          <span className="hidden border border-line px-2.5 py-0.5 text-ui-micro font-medium text-content-muted 2xl:inline-flex">
+            {photosCount} 张在会话中
+          </span>
+        ) : null}
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <div className="mr-1 flex items-center gap-0.5 rounded-lg border border-line/70 bg-surface-panel/70 p-0.5">
-          <Tooltip content="撤销（Ctrl+Z）">
-            <button type="button" className="icon-btn min-h-7 min-w-7" onClick={undo} disabled={!canUndo} aria-label="撤销">
+      <div className="flex items-center gap-2">
+        {lastHistoryNotice ? (
+          <span className="mr-2 hidden max-w-[220px] truncate text-ui-caption text-content-muted 2xl:inline">{lastHistoryNotice}</span>
+        ) : null}
+        <div className="flex items-center border border-line bg-surface-app">
+          <Tooltip content={undoLabel ? `撤销：${undoLabel}（Ctrl+Z）` : "没有可撤销的操作"}>
+            <button type="button" className="icon-btn border-0 border-r border-line" onClick={undo} disabled={!canUndo} aria-label="撤销">
               <Undo2 size={15} />
             </button>
           </Tooltip>
-          <Tooltip content="重做（Ctrl+Y）">
-            <button type="button" className="icon-btn min-h-7 min-w-7" onClick={redo} disabled={!canRedo} aria-label="重做">
+          <Tooltip content={redoLabel ? `重做：${redoLabel}（Ctrl+Y）` : "没有可重做的操作"}>
+            <button type="button" className="icon-btn border-0" onClick={redo} disabled={!canRedo} aria-label="重做">
               <Redo2 size={15} />
             </button>
           </Tooltip>
         </div>
 
-        <Tooltip content={resolvedTheme === "dark" ? "切换到浅色主题" : "切换到深色主题"}>
+        <Tooltip content={resolvedTheme === "dark" ? "切换到暖白主题" : "切换到深色主题"}>
           <button
             type="button"
             className="icon-btn"
             onClick={toggleTheme}
-            aria-label={resolvedTheme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+            aria-label={resolvedTheme === "dark" ? "切换到暖白主题" : "切换到深色主题"}
           >
             {resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -125,29 +177,30 @@ export default function TopBar() {
           </button>
         </Tooltip>
 
-        <Tooltip content={photosCount === 0 ? "先添加照片，再导出" : "导出当前边框与照片（Ctrl+E）"}>
-          <button
-            type="button"
-            className="btn-primary min-h-[36px] min-w-[112px] px-4 text-ui-body"
-            disabled={photosCount === 0}
-            onClick={openExportPanel}
-            aria-expanded={exportOpen}
-          >
-            {exportRunning ? (
-              <>
-                <Loader2 size={15} className="spin-slow" />
-                <span>
-                  导出中 {exportProgress?.current ?? 0}/{photosCount}
-                </span>
-              </>
-            ) : (
-              <>
-                <Download size={15} />
-                <span>{photosCount > 1 ? `导出 ${photosCount} 张` : "导出"}</span>
-              </>
-            )}
-          </button>
-        </Tooltip>
+        <div className="ml-2">
+          <Tooltip content={photosCount === 0 ? "先添加照片，再导出" : "导出设置与批量输出（Ctrl+E）"}>
+            <button
+              type="button"
+              className="btn-primary min-w-[124px] px-6 py-2"
+              disabled={photosCount === 0}
+              onClick={openExportPanel}
+            >
+              {exportRunning ? (
+                <>
+                  <Loader2 size={14} className="spin-slow" />
+                  <span>
+                    导出中 {exportProgress?.current ?? 0}/{exportProgress?.total || photosCount}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Download size={14} />
+                  <span>导出作品</span>
+                </>
+              )}
+            </button>
+          </Tooltip>
+        </div>
       </div>
     </header>
   );

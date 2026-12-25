@@ -2,13 +2,13 @@
 //!
 //! Usage:
 //!   cargo run -p margin-render --example render_cli -- <input> <template> <out> \
-//!       [author] [export|preview] [maxEdge] [textOverride] [fontFamily]
+//!       [author] [export|preview] [maxEdge] [textOverride] [fontFamily] [angle] [cropRatio]
 
 use margin_domain::{
     builtin_template, solve_scene, Composition, PhotoMetadata, ResolvedLayer, SceneRequest,
     SourceSize, TextOverrides,
 };
-use margin_media::{decode_file, resize_cover_crop};
+use margin_media::{decode_file, render_photo_crop_pixels};
 use margin_render::{
     encode::ExportFormat, encode_preview_jpeg, enumerate_system_fonts, fit_preview_size,
     render_scene_export, RenderInput, SceneRenderer, SourceBitmap,
@@ -28,6 +28,8 @@ fn main() {
     let max_edge: u32 = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(1280);
     let text_override = args.get(7).cloned();
     let font_family = args.get(8).cloned();
+    let angle = args.get(9).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let crop_ratio = args.get(10).and_then(|s| s.parse::<f64>().ok());
 
     let t0 = std::time::Instant::now();
     let catalog = enumerate_system_fonts();
@@ -68,7 +70,7 @@ fn main() {
             width: decoded.info.width,
             height: decoded.info.height,
         },
-        composition: Composition::default(),
+        composition: Composition { angle, crop_ratio, ..Default::default() },
         preview: mode == "preview",
         max_dimension: None,
     };
@@ -113,24 +115,20 @@ fn main() {
         // Prepare a CPU Lanczos3 cover bitmap at slot dimensions.
         let mut cover_data: Option<(Vec<u8>, u32, u32)> = None;
         for layer in &layout.layers {
-            if let ResolvedLayer::Photo { frame, fit, cover, .. } = layer {
-                if fit == "cover" {
-                    let cov = cover.expect("cover transform");
+            if let ResolvedLayer::Photo { frame, cover, .. } = layer {
+                if let Some(cov) = cover {
                     let dst_w = frame.w.round().max(1.0) as u32;
                     let dst_h = frame.h.round().max(1.0) as u32;
                     let t = std::time::Instant::now();
-                    let pixels = resize_cover_crop(
+                    let pixels = render_photo_crop_pixels(
                         &decoded.pixels,
                         decoded.info.width,
                         decoded.info.height,
-                        cov.src_x,
-                        cov.src_y,
-                        cov.src_w,
-                        cov.src_h,
+                        cov,
                         dst_w,
                         dst_h,
                     )
-                    .expect("cover resize");
+                    .expect("photo crop resize");
                     println!(
                         "cover crop src=({:.1},{:.1},{:.1},{:.1}) -> {}x{} in {:.1} ms",
                         cov.src_x,

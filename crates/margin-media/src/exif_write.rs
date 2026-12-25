@@ -293,6 +293,66 @@ pub fn inject_png_exif(png: &[u8], tiff: &[u8]) -> Vec<u8> {
     out
 }
 
+pub fn inject_webp_exif(webp: &[u8], width: u32, height: u32, tiff: &[u8]) -> Vec<u8> {
+    if webp.len() < 12 || &webp[..4] != b"RIFF" || &webp[8..12] != b"WEBP" || tiff.is_empty() {
+        return webp.to_vec();
+    }
+    let mut chunks: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+    let mut pos = 12usize;
+    let mut had_vp8x = false;
+    while pos + 8 <= webp.len() {
+        let cc: [u8; 4] = webp[pos..pos + 4].try_into().unwrap();
+        let size = u32::from_le_bytes(webp[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let start = pos + 8;
+        let end = start.saturating_add(size);
+        if end > webp.len() {
+            return webp.to_vec();
+        }
+        if &cc != b"EXIF" {
+            if &cc == b"VP8X" {
+                had_vp8x = true;
+                let mut data = webp[start..end].to_vec();
+                if data.len() >= 10 {
+                    data[0] |= 0x08; // VP8X EXIF metadata flag
+                }
+                chunks.push((cc, data));
+            } else {
+                chunks.push((cc, webp[start..end].to_vec()));
+            }
+        }
+        pos = end + (size & 1);
+    }
+    if !had_vp8x {
+        let mut data = vec![0u8; 10];
+        data[0] = 0x08; // EXIF present
+        let w1 = width.saturating_sub(1).to_le_bytes();
+        let h1 = height.saturating_sub(1).to_le_bytes();
+        data[4] = w1[0];
+        data[5] = w1[1];
+        data[6] = w1[2];
+        data[7] = h1[0];
+        data[8] = h1[1];
+        data[9] = h1[2];
+        chunks.insert(0, (*b"VP8X", data));
+    }
+    chunks.push((*b"EXIF", tiff.to_vec()));
+    let mut payload = Vec::with_capacity(webp.len() + tiff.len() + 32);
+    payload.extend_from_slice(b"WEBP");
+    for (cc, data) in chunks {
+        payload.extend_from_slice(&cc);
+        payload.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&data);
+        if data.len() % 2 == 1 {
+            payload.push(0);
+        }
+    }
+    let mut out = Vec::with_capacity(payload.len() + 8);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

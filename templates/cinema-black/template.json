@@ -2,7 +2,7 @@
   "schema": "margins.frame/1",
   "id": "cinema-black",
   "name": "影院黑边 16:9",
-  "description": "按 PSD 参考比例复刻：16:9 纯黑画布、约 2.35:1 宽银幕照片槽，上下留白放署名，可拖动调整构图。",
+  "description": "纯黑 16:9 宽银幕画布，照片按约 2.35:1 比例裁切，上下黑边留出署名区，可拖动调整构图。",
   "category": "内置",
   "version": "1.0.0",
   "canvas": {

@@ -85,7 +85,19 @@ fn main() {
                 preview: true,
             })
             .expect("render");
-        let jpeg = encode_preview_jpeg(&out.rgba, out.width, out.height, 90).expect("encode");
+        let png_mode = std::env::var_os("MARGINS_BENCH_ENCODE").map(|v| v == "png").unwrap_or(false);
+        let jpeg = if png_mode {
+            margin_render::encode::encode_export_with_quality(
+                &out.rgba,
+                out.width,
+                out.height,
+                margin_render::encode::ExportFormat::Png,
+                100,
+            )
+            .expect("encode png")
+        } else {
+            encode_preview_jpeg(&out.rgba, out.width, out.height, 90).expect("encode")
+        };
         durations.push(start.elapsed().as_secs_f64() * 1000.0);
         gpu_times.push(out.timings.total_gpu_ms);
         text_times.push(out.text_raster_ms);

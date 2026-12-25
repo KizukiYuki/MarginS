@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { clampUiScale, normalizeUiFontScale } from "../lib/appearance";
 import { bridge, describeError } from "../lib/bridge";
 import { persistSessionNow, persistSettingsNow } from "../lib/persistence";
-import { resetPreviewScheduler } from "../lib/previewScheduler";
+import { nextZoomView } from "../lib/zoom";
+import { isDefaultCropComposition, normalizeCropComposition } from "../lib/cropGeometry";
+import { resetPreviewScheduler, schedulePreview } from "../lib/previewScheduler";
 import {
   cameraKey,
   clampParam,
@@ -16,8 +18,13 @@ import {
 import type {
   AppInfo,
   Composition,
+  ExportItem,
+  ExportNamingMode,
+  ExportPresetId,
   ExportProgress,
   ExportRequest,
+  ExportScope,
+  ExportSizeMode,
   ExportSummary,
   FontRequest,
   FontSpec,
@@ -35,6 +42,7 @@ import type {
   Toast,
   ToastAction,
   PersistedSettings,
+  PhotoFilter,
   ThemeMode,
   UiFontScale,
   GalleryOriginRect,
@@ -50,46 +58,108 @@ export interface CanvasView {
   panY: number;
 }
 
-export interface HistorySnapshot {
-  templateId: string;
-  template: Template;
-  params: Record<string, number>;
-  barsUnlinked: boolean;
-  textContent: string;
-  textVisible: boolean;
-  textFont: FontRequest;
-  fontCustomized: boolean;
-  textColor: string;
-  colorCustomized: boolean;
-  textOpacity: number;
-  textAutoFit: boolean;
-  textLetterSpacingEm: number;
-  author: string;
-  compositions: Record<string, Composition>;
+const HISTORY_FIELD_KEYS = [
+  "templateId",
+  "template",
+  "params",
+  "barsUnlinked",
+  "textContent",
+  "textVisible",
+  "textFont",
+  "fontCustomized",
+  "textColor",
+  "colorCustomized",
+  "textOpacity",
+  "textAutoFit",
+  "textLetterSpacingEm",
+  "author",
+  "cameraAliases",
+] as const;
+
+type HistoryFieldKey = (typeof HISTORY_FIELD_KEYS)[number];
+type EditorFields = Pick<AppState, HistoryFieldKey>;
+type EditorSnapshot = EditorFields & { compositions: Record<string, Composition> };
+
+export interface HistoryEntry {
+  label: string;
+  before: Partial<EditorFields>;
+  after: Partial<EditorFields>;
+  compositionChanges?: Record<string, { before: Composition; after: Composition }>;
 }
 
-export const DEFAULT_COMPOSITION: Composition = { zoom: 1, centerX: 0.5, centerY: 0.5 };
+export const EXPORT_PRESETS: Record<
+  ExportPresetId,
+  { label: string; hint: string; maxDimension?: number; maxWidth?: number }
+> = {
+  xiaohongshu: { label: "小红书 · 长边 2560", hint: "适合高清长图分享", maxDimension: 2560 },
+  xiaohongshu34: { label: "小红书 · 3:4（长边 2560）", hint: "建议搭配白纸边框并留意 3:4 构图", maxDimension: 2560 },
+  moments2048: { label: "微信朋友圈 · 长边 2048", hint: "加载更快、体积适中", maxDimension: 2048 },
+  moments3000: { label: "微信朋友圈 · 长边 3000", hint: "保留更多细节", maxDimension: 3000 },
+  instagram: { label: "Instagram · 宽 1080", hint: "画布宽度精确缩至 1080 px", maxWidth: 1080 },
+};
 
-export function clampComposition(c: Composition): Composition {
-  return {
-    zoom: Math.min(8, Math.max(1, Number.isFinite(c.zoom) ? c.zoom : 1)),
-    centerX: Math.min(1, Math.max(0, Number.isFinite(c.centerX) ? c.centerX : 0.5)),
-    centerY: Math.min(1, Math.max(0, Number.isFinite(c.centerY) ? c.centerY : 0.5)),
-  };
+export function resolveExportSizing(s: Pick<AppState, "exportSizeMode" | "exportPresetId" | "customMaxDimension" | "targetSizeMb" | "exportFormat">): {
+  maxDimension: number | null;
+  maxWidth: number | null;
+  targetBytes: number | null;
+} {
+  const maxDimension = s.exportSizeMode === "preset"
+    ? EXPORT_PRESETS[s.exportPresetId]?.maxDimension ?? null
+    : s.exportSizeMode === "custom"
+      ? Math.round(Math.min(16384, Math.max(256, s.customMaxDimension)))
+      : null;
+  const maxWidth = s.exportSizeMode === "preset" ? EXPORT_PRESETS[s.exportPresetId]?.maxWidth ?? null : null;
+  const targetBytes = s.exportFormat !== "png" && s.exportSizeMode === "targetSize"
+    ? Math.round(Math.min(50, Math.max(0.2, s.targetSizeMb)) * 1024 * 1024)
+    : null;
+  return { maxDimension, maxWidth, targetBytes };
+}
+
+export function filterPhotosForScope(
+  photos: PhotoInfo[],
+  filter: PhotoFilter,
+  compositions: Record<string, Composition>,
+): PhotoInfo[] {
+  switch (filter) {
+    case "landscape":
+      return photos.filter((p) => p.width > p.height);
+    case "portrait":
+      return photos.filter((p) => p.height > p.width);
+    case "noExif":
+      return photos.filter((p) => !p.metadata.hasExif);
+    case "custom":
+      return photos.filter((p) => !isDefaultCropComposition(compositions[p.path]));
+    default:
+      return photos;
+  }
+}
+
+export const DEFAULT_COMPOSITION: Composition = { zoom: 1, centerX: 0.5, centerY: 0.5, angle: 0, cropRatio: null };
+
+export function clampComposition(c: Partial<Composition> | null | undefined): Composition {
+  return normalizeCropComposition(c);
 }
 
 export function emptySettings(): PersistedSettings {
   return {
-    version: 2,
+    version: 3,
     author: "",
     lastTemplateId: "",
     recentFontIds: [],
     favoriteFontIds: [],
     exportDir: "",
     exportFormat: "jpeg",
+    exportSizeMode: "original",
+    exportPresetId: "xiaohongshu",
+    customMaxDimension: 2560,
+    targetSizeMb: 2,
+    jpegQuality: 95,
+    namingMode: "template",
+    namingTemplate: "MarginS_{seq}",
     preserveCamera: false,
     preserveCopyright: false,
     cameraAliases: {},
+    lensAliases: {},
     confirmOnClose: true,
     restorePhotosOnLaunch: false,
     themeMode: "system",
@@ -105,20 +175,39 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
   const r = raw as Partial<PersistedSettings> & Record<string, unknown>;
   const themeMode: ThemeMode =
     r.themeMode === "light" || r.themeMode === "dark" || r.themeMode === "system" ? r.themeMode : "system";
+  const exportSizeMode: ExportSizeMode =
+    r.exportSizeMode === "preset" || r.exportSizeMode === "custom" || r.exportSizeMode === "targetSize" ? r.exportSizeMode : "original";
+  const exportPresetId: ExportPresetId =
+    typeof r.exportPresetId === "string" && r.exportPresetId in EXPORT_PRESETS ? (r.exportPresetId as ExportPresetId) : "xiaohongshu";
+  const namingMode: ExportNamingMode =
+    r.namingMode === "original" || r.namingMode === "custom" ? r.namingMode : "template";
   return {
-    version: 2,
+    version: 3,
     author: typeof r.author === "string" ? r.author : "",
     lastTemplateId: typeof r.lastTemplateId === "string" ? r.lastTemplateId : "",
     recentFontIds: Array.isArray(r.recentFontIds) ? r.recentFontIds.filter((x) => typeof x === "string").slice(0, 12) : [],
     favoriteFontIds: Array.isArray(r.favoriteFontIds) ? r.favoriteFontIds.filter((x) => typeof x === "string") : [],
     exportDir: typeof r.exportDir === "string" ? r.exportDir : "",
-    exportFormat: r.exportFormat === "png" ? "png" : "jpeg",
+    exportFormat: r.exportFormat === "png" ? "png" : r.exportFormat === "webp" ? "webp" : "jpeg",
+    exportSizeMode,
+    exportPresetId,
+    customMaxDimension: typeof r.customMaxDimension === "number" ? Math.round(Math.min(16384, Math.max(256, r.customMaxDimension))) : 2560,
+    targetSizeMb: typeof r.targetSizeMb === "number" && Number.isFinite(r.targetSizeMb) ? Math.min(50, Math.max(0.2, r.targetSizeMb)) : 2,
+    jpegQuality: typeof r.jpegQuality === "number" ? Math.round(Math.min(100, Math.max(75, r.jpegQuality))) : 95,
+    namingMode,
+    namingTemplate: typeof r.namingTemplate === "string" ? r.namingTemplate.slice(0, 80) : "MarginS_{seq}",
     preserveCamera: Boolean(r.preserveCamera),
     preserveCopyright: Boolean(r.preserveCopyright),
     cameraAliases:
       r.cameraAliases && typeof r.cameraAliases === "object"
         ? Object.fromEntries(
             Object.entries(r.cameraAliases as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
+          ) as Record<string, string>
+        : {},
+    lensAliases:
+      r.lensAliases && typeof r.lensAliases === "object"
+        ? Object.fromEntries(
+            Object.entries(r.lensAliases as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
           ) as Record<string, string>
         : {},
     confirmOnClose: r.confirmOnClose === undefined ? true : Boolean(r.confirmOnClose),
@@ -160,62 +249,145 @@ export function normalizeSession(raw: unknown): SessionFile | null {
     author: typeof r.author === "string" ? r.author : "",
     compositions:
       r.compositions && typeof r.compositions === "object"
-        ? (r.compositions as Record<string, Composition>)
+        ? Object.fromEntries(
+            Object.entries(r.compositions).map(([path, value]) => [
+              path,
+              clampComposition(value as Partial<Composition>),
+            ]),
+          )
         : {},
   };
 }
 
-function snapshotOf(s: AppState): HistorySnapshot {
+function captureEditorSnapshot(s: AppState): EditorSnapshot {
+  const fields = {} as EditorFields;
+  for (const key of HISTORY_FIELD_KEYS) {
+    (fields as Record<string, unknown>)[key] = s[key];
+  }
   return {
-    templateId: s.templateId,
-    template: s.template as Template,
+    ...fields,
     params: { ...s.params },
-    barsUnlinked: s.barsUnlinked,
-    textContent: s.textContent,
-    textVisible: s.textVisible,
     textFont: { ...s.textFont, fallback: [...s.textFont.fallback] },
-    fontCustomized: s.fontCustomized,
-    textColor: s.textColor,
-    colorCustomized: s.colorCustomized,
-    textOpacity: s.textOpacity,
-    textAutoFit: s.textAutoFit,
-    textLetterSpacingEm: s.textLetterSpacingEm,
-    author: s.author,
-    compositions: JSON.parse(JSON.stringify(s.compositions)) as Record<string, Composition>,
+    cameraAliases: { ...s.cameraAliases },
+    compositions: { ...s.compositions },
   };
 }
 
-function patchFromSnapshot(snap: HistorySnapshot): Partial<AppState> {
+function shallowRecordEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
+function fieldChanged(key: HistoryFieldKey, a: unknown, b: unknown): boolean {
+  if (a === b) return false;
+  if ((key === "params" || key === "cameraAliases") && a && b) {
+    return !shallowRecordEqual(a as Record<string, unknown>, b as Record<string, unknown>);
+  }
+  if (key === "textFont" && a && b) {
+    const fa = a as FontRequest;
+    const fb = b as FontRequest;
+    return fa.postscript !== fb.postscript || fa.family !== fb.family || fa.style !== fb.style || fa.fallback.join("|") !== fb.fallback.join("|");
+  }
+  return true;
+}
+
+function sameComposition(a: Composition | undefined, b: Composition | undefined): boolean {
+  const ca = a ?? DEFAULT_COMPOSITION;
+  const cb = b ?? DEFAULT_COMPOSITION;
+  return (
+    ca.zoom === cb.zoom &&
+    ca.centerX === cb.centerX &&
+    ca.centerY === cb.centerY &&
+    (ca.angle ?? 0) === (cb.angle ?? 0) &&
+    (ca.cropRatio ?? null) === (cb.cropRatio ?? null)
+  );
+}
+
+function buildHistoryEntry(label: string, before: EditorSnapshot, next: AppState): HistoryEntry | null {
+  const entryBefore: Partial<EditorFields> = {};
+  const entryAfter: Partial<EditorFields> = {};
+  for (const key of HISTORY_FIELD_KEYS) {
+    if (fieldChanged(key, before[key], next[key])) {
+      (entryBefore as Record<string, unknown>)[key] = before[key];
+      (entryAfter as Record<string, unknown>)[key] = next[key];
+    }
+  }
+  const compositionChanges: NonNullable<HistoryEntry["compositionChanges"]> = {};
+  const paths = new Set([...Object.keys(before.compositions), ...Object.keys(next.compositions)]);
+  for (const path of paths) {
+    const b = before.compositions[path];
+    const a = next.compositions[path];
+    if (!sameComposition(a, b)) {
+      compositionChanges[path] = { before: { ...(b ?? DEFAULT_COMPOSITION) }, after: { ...(a ?? DEFAULT_COMPOSITION) } };
+    }
+  }
+  if (Object.keys(entryBefore).length === 0 && Object.keys(compositionChanges).length === 0) return null;
   return {
-    templateId: snap.templateId,
-    template: snap.template,
-    params: { ...snap.params },
-    barsUnlinked: snap.barsUnlinked,
-    textContent: snap.textContent,
-    textVisible: snap.textVisible,
-    textFont: { ...snap.textFont, fallback: [...snap.textFont.fallback] },
-    fontCustomized: snap.fontCustomized,
-    textColor: snap.textColor,
-    colorCustomized: snap.colorCustomized,
-    textOpacity: snap.textOpacity,
-    textAutoFit: snap.textAutoFit,
-    textLetterSpacingEm: snap.textLetterSpacingEm,
-    author: snap.author,
-    compositions: JSON.parse(JSON.stringify(snap.compositions)) as Record<string, Composition>,
+    label,
+    before: entryBefore,
+    after: entryAfter,
+    ...(Object.keys(compositionChanges).length > 0 ? { compositionChanges } : {}),
   };
 }
 
-export function buildMetadata(photo: PhotoInfo, aliases: Record<string, string>): PhotoMetadata {
+function applyHistoryEntry(s: AppState, entry: HistoryEntry, direction: "undo" | "redo"): Partial<AppState> {
+  const values = direction === "undo" ? entry.before : entry.after;
+  const patch: Partial<AppState> = { ...values } as Partial<AppState>;
+  if (entry.compositionChanges) {
+    const compositions = { ...s.compositions };
+    for (const [path, change] of Object.entries(entry.compositionChanges)) {
+      compositions[path] = { ...(direction === "undo" ? change.before : change.after) };
+    }
+    patch.compositions = compositions;
+  }
+  return patch;
+}
+
+function inferHistoryLabel(patch: Partial<AppState>): string {
+  const keys = Object.keys(patch);
+  if (keys.includes("templateId")) return "切换边框模板";
+  if (keys.includes("textContent")) return "修改文字内容";
+  if (keys.includes("textFont")) return "更换文字字体";
+  if (keys.includes("textColor")) return "修改文字颜色";
+  if (keys.includes("textOpacity")) return "调整文字透明度";
+  if (keys.includes("textLetterSpacingEm")) return "调整字间距";
+  if (keys.includes("textVisible")) return "切换文字显隐";
+  if (keys.includes("textAutoFit")) return "调整自动字号";
+  if (keys.includes("author")) return "修改署名";
+  if (keys.includes("cameraAliases")) return "修改相机别名";
+  if (keys.includes("lensAliases")) return "修改镜头别名";
+  if (keys.includes("barsUnlinked")) return "切换上下留白联动";
+  if (keys.includes("params")) return "调整边框留白";
+  if (keys.includes("compositions")) return "移动取景构图";
+  return "编辑样式";
+}
+
+export function buildMetadata(
+  photo: PhotoInfo,
+  aliases: Record<string, string>,
+  lensAliases: Record<string, string> = {},
+): PhotoMetadata {
   const key = cameraKey(photo);
   const alias = aliases[key]?.trim();
-  return { ...photo.metadata, cameraOverride: alias ? alias : null };
+  const lensKey = (photo.metadata.lens ?? "").trim().toUpperCase();
+  const lensAlias = lensKey ? lensAliases[lensKey]?.trim() : "";
+  return {
+    ...photo.metadata,
+    cameraOverride: alias ? alias : null,
+    lensOverride: lensAlias ? lensAlias : null,
+  };
 }
 
 /** Build a complete scene snapshot from current global style + one photo. */
 export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: boolean): SceneRequest {
   const template = state.template as Template;
   const captionPx = estimateCaptionPx(template, state.params, photo);
-  const composition = clampComposition(state.compositions[photo.path] ?? DEFAULT_COMPOSITION);
+  const composition = clampComposition(
+    state.cropDraft && state.cropDraft.path === photo.path
+      ? state.cropDraft.draft
+      : state.compositions[photo.path] ?? DEFAULT_COMPOSITION,
+  );
   return {
     template,
     params: { ...state.params },
@@ -229,7 +401,7 @@ export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: bo
       letterSpacing: state.textLetterSpacingEm !== 0 ? state.textLetterSpacingEm * captionPx : undefined,
     },
     author: state.author,
-    metadata: buildMetadata(photo, state.cameraAliases),
+    metadata: buildMetadata(photo, state.cameraAliases, state.lensAliases),
     source: { width: photo.width, height: photo.height },
     composition,
     preview,
@@ -238,16 +410,24 @@ export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: bo
 
 export function buildSettingsPayload(s: AppState): PersistedSettings {
   return {
-    version: 2,
+    version: 3,
     author: s.author,
     lastTemplateId: s.templateId,
     recentFontIds: s.recentFontIds,
     favoriteFontIds: s.favoriteFontIds,
     exportDir: s.exportDir,
     exportFormat: s.exportFormat,
+    exportSizeMode: s.exportSizeMode,
+    exportPresetId: s.exportPresetId,
+    customMaxDimension: s.customMaxDimension,
+    targetSizeMb: s.targetSizeMb,
+    jpegQuality: s.jpegQuality,
+    namingMode: s.namingMode,
+    namingTemplate: s.namingTemplate,
     preserveCamera: s.preserveCamera,
     preserveCopyright: s.preserveCopyright,
     cameraAliases: s.cameraAliases,
+    lensAliases: s.lensAliases,
     confirmOnClose: s.confirmOnClose,
     restorePhotosOnLaunch: s.restorePhotosOnLaunch,
     themeMode: s.themeMode,
@@ -304,10 +484,20 @@ function nextToastId(): string {
   return `toast-${Date.now()}-${toastCounter++}`;
 }
 
-async function fetchThumbUrls(paths: string[]): Promise<Record<string, string>> {
+async function fetchThumbUrls(photos: PhotoInfo[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
+  const toFetch: string[] = [];
+  for (const photo of photos) {
+    if (photo.thumbnailPath) {
+      // Local WebView2 asset URL: no IPC byte transfer and native lazy decoding.
+      const fileName = photo.thumbnailPath.split(/[\\/]/).pop() ?? "";
+      out[photo.path] = `http://margins-thumb.localhost/${encodeURIComponent(fileName)}`;
+    } else {
+      toFetch.push(photo.path);
+    }
+  }
   await Promise.all(
-    paths.map(async (path) => {
+    toFetch.map(async (path) => {
       try {
         const blob = await bridge.getThumbnail(path);
         out[path] = URL.createObjectURL(blob);
@@ -398,6 +588,7 @@ export interface AppState {
   // Photos
   photos: PhotoInfo[];
   activePath: string | null;
+  cropDraft: { path: string; before: Composition; draft: Composition } | null;
 
   // Style (undoable)
   templateId: string;
@@ -420,10 +611,22 @@ export interface AppState {
   recentFontIds: string[];
   favoriteFontIds: string[];
   exportDir: string;
-  exportFormat: "jpeg" | "png";
+  exportFormat: "jpeg" | "png" | "webp";
+  exportSizeMode: ExportSizeMode;
+  exportPresetId: ExportPresetId;
+  customMaxDimension: number;
+  targetSizeMb: number;
+  jpegQuality: number;
+  namingMode: ExportNamingMode;
+  namingTemplate: string;
+  exportScope: ExportScope;
+  photoFilter: PhotoFilter;
+  clipboardBusy: boolean;
+  lastExportRequest: ExportRequest | null;
   preserveCamera: boolean;
   preserveCopyright: boolean;
   cameraAliases: Record<string, string>;
+  lensAliases: Record<string, string>;
   confirmOnClose: boolean;
   restorePhotosOnLaunch: boolean;
   themeMode: ThemeMode;
@@ -432,11 +635,14 @@ export interface AppState {
   reduceMotion: boolean;
 
   // History
-  past: HistorySnapshot[];
-  future: HistorySnapshot[];
-  dragBefore: HistorySnapshot | null;
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  dragBefore: EditorSnapshot | null;
+  dragLabel: string | null;
+  coalesceBase: EditorSnapshot | null;
   lastCoalesceKey: string | null;
   lastCoalesceAt: number;
+  lastHistoryNotice: string | null;
 
   // Preview
   previewUrl: string | null;
@@ -453,10 +659,13 @@ export interface AppState {
   galleryOrigin: GalleryOriginRect | null;
   exportOpen: boolean;
   settingsOpen: boolean;
+  fontScanning: boolean;
   exitConfirmOpen: boolean;
   exitSaveError: string | null;
   toasts: Toast[];
   canvasView: CanvasView;
+  canvasFitScale: number;
+  __previewRevisionCounter: number;
 
   // Export
   exportRunning: boolean;
@@ -513,6 +722,8 @@ export interface AppState {
   appendCopyright: () => void;
   updateCameraAlias: (key: string, value: string) => void;
   clearCameraAlias: (key: string) => void;
+  updateLensAlias: (key: string, value: string) => void;
+  clearLensAlias: (key: string) => void;
   undo: () => void;
   redo: () => void;
 
@@ -524,9 +735,15 @@ export interface AppState {
   setCompositionLive: (composition: Composition) => void;
   resetComposition: () => void;
   applyCompositionToAll: () => void;
+  enterCrop: (path?: string) => void;
+  updateCropDraft: (next: Composition | Partial<Composition>) => void;
+  commitCropDraft: () => void;
+  cancelCropDraft: () => void;
 
   setFitView: () => void;
   setActualSize: () => void;
+  setCanvasFitScale: (fitScale: number) => void;
+  stepZoom: (factor: number) => void;
   setZoomValue: (zoom: number) => void;
   setPan: (x: number, y: number) => void;
 
@@ -537,10 +754,22 @@ export interface AppState {
   openExportPanel: () => void;
   closeExportPanel: () => void;
   setExportDir: (dir: string) => void;
-  setExportFormat: (format: "jpeg" | "png") => void;
+  setExportFormat: (format: "jpeg" | "png" | "webp") => void;
+  setExportSizeMode: (mode: ExportSizeMode) => void;
+  setExportPresetId: (id: ExportPresetId) => void;
+  setCustomMaxDimension: (value: number) => void;
+  setTargetSizeMb: (value: number) => void;
+  setJpegQuality: (value: number) => void;
+  setNamingMode: (mode: ExportNamingMode) => void;
+  setNamingTemplate: (value: string) => void;
+  setExportScope: (scope: ExportScope) => void;
+  setPhotoFilter: (filter: PhotoFilter) => void;
   setPreserveCamera: (value: boolean) => void;
   setPreserveCopyright: (value: boolean) => void;
-  runExport: () => Promise<void>;
+  runExport: (itemsOverride?: ExportItem[]) => Promise<void>;
+  retryFailedExport: () => Promise<void>;
+  copyActiveToClipboard: () => Promise<void>;
+  pasteFromClipboard: () => Promise<void>;
   cancelExport: () => Promise<void>;
   setExportProgress: (progress: ExportProgress) => void;
 
@@ -553,26 +782,41 @@ export interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const commitPatch = (mutator: (s: AppState) => Partial<AppState> | null) => {
+  let historyNoticeSeq = 0;
+  const showHistoryNotice = (text: string) => {
+    const seq = ++historyNoticeSeq;
+    set({ lastHistoryNotice: text });
+    setTimeout(() => {
+      if (seq === historyNoticeSeq) set({ lastHistoryNotice: null });
+    }, 2400);
+  };
+
+  const commitPatch = (mutator: (s: AppState) => Partial<AppState> | null, label?: string) => {
     const s = get();
     const patch = mutator(s);
     if (!patch) return;
+    const before = captureEditorSnapshot(s);
+    const nextState = { ...s, ...patch } as AppState;
+    const entry = buildHistoryEntry(label ?? inferHistoryLabel(patch), before, nextState);
     set({
       ...patch,
-      past: [...s.past.slice(-59), snapshotOf(s)],
+      ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
       future: [],
       dragBefore: null,
+      dragLabel: null,
+      coalesceBase: null,
       lastCoalesceKey: null,
     } as Partial<AppState>);
   };
 
-  const livePatch = (mutator: (s: AppState) => Partial<AppState> | null) => {
+  const livePatch = (mutator: (s: AppState) => Partial<AppState> | null, label?: string) => {
     const s = get();
     const patch = mutator(s);
     if (!patch) return;
     set({
       ...patch,
-      dragBefore: s.dragBefore ?? snapshotOf(s),
+      dragBefore: s.dragBefore ?? captureEditorSnapshot(s),
+      dragLabel: s.dragLabel ?? label ?? inferHistoryLabel(patch),
     } as Partial<AppState>);
   };
 
@@ -581,14 +825,38 @@ export const useAppStore = create<AppState>((set, get) => {
     const patch = mutator(s);
     if (!patch) return;
     const now = Date.now();
-    const shouldPush = s.lastCoalesceKey !== key || now - s.lastCoalesceAt > 500;
+    const shouldPush = s.lastCoalesceKey !== key || now - s.lastCoalesceAt > 500 || !s.coalesceBase;
+    const before = shouldPush ? captureEditorSnapshot(s) : (s.coalesceBase as EditorSnapshot);
+    const nextState = { ...s, ...patch } as AppState;
+    const entry = buildHistoryEntry(inferHistoryLabel(patch), before, nextState);
+    const past = !entry
+      ? s.past
+      : shouldPush
+        ? [...s.past.slice(-59), entry]
+        : [...s.past.slice(0, -1), entry];
     set({
       ...patch,
-      past: shouldPush ? [...s.past.slice(-59), snapshotOf(s)] : s.past,
+      past,
       future: [],
+      coalesceBase: before,
       lastCoalesceKey: key,
       lastCoalesceAt: now,
       dragBefore: null,
+      dragLabel: null,
+    } as Partial<AppState>);
+  };
+
+  const pushStandaloneHistory = (patch: Partial<AppState>, label: string) => {
+    const s = get();
+    const entry = buildHistoryEntry(label, captureEditorSnapshot(s), { ...s, ...patch } as AppState);
+    set({
+      ...patch,
+      ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
+      future: [],
+      dragBefore: null,
+      dragLabel: null,
+      coalesceBase: null,
+      lastCoalesceKey: null,
     } as Partial<AppState>);
   };
 
@@ -613,6 +881,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     photos: [],
     activePath: null,
+    cropDraft: null,
 
     templateId: "",
     template: null,
@@ -639,9 +908,21 @@ export const useAppStore = create<AppState>((set, get) => {
     favoriteFontIds: [],
     exportDir: "",
     exportFormat: "jpeg",
+    exportSizeMode: "original",
+    exportPresetId: "xiaohongshu",
+    customMaxDimension: 2560,
+    targetSizeMb: 2,
+    jpegQuality: 95,
+    namingMode: "template",
+    namingTemplate: "MarginS_{seq}",
+    exportScope: "all",
+    photoFilter: "all",
+    clipboardBusy: false,
+    lastExportRequest: null,
     preserveCamera: false,
     preserveCopyright: false,
     cameraAliases: {},
+    lensAliases: {},
     confirmOnClose: true,
     restorePhotosOnLaunch: false,
     themeMode: "system",
@@ -652,8 +933,11 @@ export const useAppStore = create<AppState>((set, get) => {
     past: [],
     future: [],
     dragBefore: null,
+    dragLabel: null,
+    coalesceBase: null,
     lastCoalesceKey: null,
     lastCoalesceAt: 0,
+    lastHistoryNotice: null,
 
     previewUrl: null,
     previewHeader: null,
@@ -668,10 +952,13 @@ export const useAppStore = create<AppState>((set, get) => {
     galleryOrigin: null,
     exportOpen: false,
     settingsOpen: false,
+    fontScanning: false,
     exitConfirmOpen: false,
     exitSaveError: null,
     toasts: [],
     canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 },
+    canvasFitScale: 1,
+    __previewRevisionCounter: 0,
 
     exportRunning: false,
     exportCancelling: false,
@@ -769,7 +1056,7 @@ export const useAppStore = create<AppState>((set, get) => {
           skippedAll.push(...genuinelySkipped);
           missingCount = genuinelySkipped.length;
           activePath = photos.find((p) => p.path === session.activePath)?.path ?? photos[0]?.path ?? null;
-          thumbUrls = await fetchThumbUrls(photos.map((p) => p.path));
+          thumbUrls = await fetchThumbUrls(photos);
         }
         void previewUrlsToUse;
         set({
@@ -799,9 +1086,17 @@ export const useAppStore = create<AppState>((set, get) => {
           favoriteFontIds: settings.favoriteFontIds,
           exportDir: settings.exportDir,
           exportFormat: settings.exportFormat,
+          exportSizeMode: settings.exportSizeMode,
+          exportPresetId: settings.exportPresetId,
+          customMaxDimension: settings.customMaxDimension,
+          targetSizeMb: settings.targetSizeMb,
+          jpegQuality: settings.jpegQuality,
+          namingMode: settings.namingMode,
+          namingTemplate: settings.namingTemplate,
           preserveCamera: settings.preserveCamera,
           preserveCopyright: settings.preserveCopyright,
           cameraAliases: settings.cameraAliases,
+          lensAliases: settings.lensAliases,
           confirmOnClose: settings.confirmOnClose,
           restorePhotosOnLaunch: settings.restorePhotosOnLaunch,
           themeMode: settings.themeMode,
@@ -811,6 +1106,8 @@ export const useAppStore = create<AppState>((set, get) => {
           past: [],
           future: [],
           dragBefore: null,
+          dragLabel: null,
+          coalesceBase: null,
           lastCoalesceKey: null,
           lastCoalesceAt: 0,
           previewUrl: null,
@@ -937,7 +1234,8 @@ export const useAppStore = create<AppState>((set, get) => {
     async loadThumbnails(paths) {
       const missing = paths.filter((p) => !get().thumbUrls[p]);
       if (missing.length === 0) return;
-      const urls = await fetchThumbUrls(missing);
+      const photos = get().photos.filter((p) => missing.includes(p.path));
+      const urls = await fetchThumbUrls(photos);
       set((s) => ({ thumbUrls: { ...s.thumbUrls, ...urls } }));
     },
 
@@ -1003,10 +1301,13 @@ export const useAppStore = create<AppState>((set, get) => {
     commitInteraction() {
       const s = get();
       if (!s.dragBefore) return;
+      const entry = buildHistoryEntry(s.dragLabel ?? inferHistoryLabel({ params: s.params }), s.dragBefore, s);
       set({
-        past: [...s.past.slice(-59), s.dragBefore],
+        ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
         future: [],
         dragBefore: null,
+        dragLabel: null,
+        coalesceBase: null,
         lastCoalesceKey: null,
       });
     },
@@ -1109,17 +1410,23 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async refreshFonts() {
+      if (get().fontScanning) return;
+      set({ fontScanning: true });
       try {
-        const resp = await bridge.getFonts();
+        const resp = await bridge.rescanFonts();
         set({ fonts: resp.fonts });
+        const photo = activePhotoOf(get());
+        if (photo) schedulePreview(get(), { w: 1280, h: 720 }, false);
         get().pushToast({
-          tone: "info",
-          title: `已刷新系统字体列表（${resp.count} 个字体）`,
-          message: "新安装的字体如果未出现在预览中，请重启 MarginS。",
+          tone: "success",
+          title: `字体扫描完成（${resp.count} 个字体）`,
+          message: "预览与后续导出已热加载新字体目录，无需重启应用。",
           duration: 4200,
         });
       } catch (err) {
-        get().pushToast({ tone: "error", title: "刷新字体失败", message: describeError(err) });
+        get().pushToast({ tone: "error", title: "重新扫描字体失败", message: describeError(err) });
+      } finally {
+        set({ fontScanning: false });
       }
     },
 
@@ -1153,32 +1460,50 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
+    updateLensAlias(key, value) {
+      coalescePatch(`lens:${key}`, (s) => ({
+        lensAliases: { ...s.lensAliases, [key]: value },
+      }));
+    },
+
+    clearLensAlias(key) {
+      commitPatch((s) => {
+        const next = { ...s.lensAliases };
+        delete next[key];
+        return { lensAliases: next };
+      });
+    },
+
     undo() {
       const s = get();
       if (s.past.length === 0) return;
-      const prev = s.past[s.past.length - 1];
-      const current = snapshotOf(s);
+      const entry = s.past[s.past.length - 1];
       set({
-        ...patchFromSnapshot(prev),
+        ...applyHistoryEntry(s, entry, "undo"),
         past: s.past.slice(0, -1),
-        future: [current, ...s.future].slice(0, 60),
+        future: [entry, ...s.future].slice(0, 60),
         dragBefore: null,
+        dragLabel: null,
+        coalesceBase: null,
         lastCoalesceKey: null,
       });
+      showHistoryNotice(`已撤销：${entry.label}`);
     },
 
     redo() {
       const s = get();
       if (s.future.length === 0) return;
-      const next = s.future[0];
-      const current = snapshotOf(s);
+      const entry = s.future[0];
       set({
-        ...patchFromSnapshot(next),
-        past: [...s.past.slice(-59), current],
+        ...applyHistoryEntry(s, entry, "redo"),
+        past: [...s.past.slice(-59), entry],
         future: s.future.slice(1),
         dragBefore: null,
+        dragLabel: null,
+        coalesceBase: null,
         lastCoalesceKey: null,
       });
+      showHistoryNotice(`已重做：${entry.label}`);
     },
 
     async importPaths(paths) {
@@ -1236,12 +1561,13 @@ export const useAppStore = create<AppState>((set, get) => {
         activePath: nextActive,
         thumbUrls: nextThumbs,
         compositions: nextCompositions,
+        cropDraft: null,
         ...(closingActive ? { canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 } } : {}),
         ...(clearingPreview
           ? { previewUrl: null, previewHeader: null, previewPhotoPath: null, previewLoading: false, previewError: null }
           : {}),
       });
-      if (oldUrl) setTimeout(() => URL.revokeObjectURL(oldUrl), 800);
+      if (oldUrl) setTimeout(() => URL.revokeObjectURL(oldUrl), 0);
       void persistSessionNow();
     },
 
@@ -1272,7 +1598,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       if (s.previewUrl) {
         const oldUrl = s.previewUrl;
-        setTimeout(() => URL.revokeObjectURL(oldUrl), 800);
+        setTimeout(() => URL.revokeObjectURL(oldUrl), 0);
       }
       const nextCompositions = { ...s.compositions };
       for (const path of paths) delete nextCompositions[path];
@@ -1282,6 +1608,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activePath: null,
         thumbUrls: {},
         compositions: nextCompositions,
+        cropDraft: null,
         previewUrl: null,
         previewHeader: null,
         previewPhotoPath: null,
@@ -1304,6 +1631,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setActivePhoto(path) {
       if (get().activePath === path) return;
+      if (get().cropDraft) get().commitCropDraft();
       set({
         activePath: path,
         canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 },
@@ -1333,14 +1661,56 @@ export const useAppStore = create<AppState>((set, get) => {
       const current = clampComposition(s.compositions[s.activePath] ?? DEFAULT_COMPOSITION);
       commitPatch((st) => {
         const next: Record<string, Composition> = { ...st.compositions };
-        for (const p of st.photos) next[p.path] = { ...current };
+        for (const p of st.photos) {
+          const existing = clampComposition(st.compositions[p.path] ?? DEFAULT_COMPOSITION);
+          next[p.path] = {
+            ...existing,
+            zoom: current.zoom,
+            centerX: current.centerX,
+            centerY: current.centerY,
+          };
+        }
         return { compositions: next };
       });
       get().pushToast({
         tone: "success",
-        title: `已将当前构图应用到全部 ${s.photos.length} 张照片`,
-        duration: 3200,
+        title: `已将取景位置与缩放应用到全部 ${s.photos.length} 张照片（不含角度与裁切比例）`,
+        duration: 3600,
       });
+    },
+
+    enterCrop(path) {
+      const target = path ?? get().activePath;
+      if (!target || !get().photos.some((p) => p.path === target)) return;
+      if (get().cropDraft) {
+        if (get().cropDraft?.path === target) return;
+        get().commitCropDraft();
+      }
+      const s = get();
+      const current = clampComposition(s.compositions[target] ?? DEFAULT_COMPOSITION);
+      set({ cropDraft: { path: target, before: { ...current }, draft: { ...current } }, activeTab: "photo" });
+    },
+
+    updateCropDraft(next) {
+      const cur = get().cropDraft;
+      if (!cur) return;
+      const merged = normalizeCropComposition({ ...cur.draft, ...next });
+      set({ cropDraft: { ...cur, draft: merged } });
+    },
+
+    commitCropDraft() {
+      const cur = get().cropDraft;
+      if (!cur) return;
+      const draft = clampComposition(cur.draft);
+      set({ cropDraft: null });
+      commitPatch((st) => ({
+        compositions: { ...st.compositions, [cur.path]: draft },
+      }), "裁切与旋转");
+    },
+
+    cancelCropDraft() {
+      if (!get().cropDraft) return;
+      set({ cropDraft: null });
     },
 
     setFitView() {
@@ -1349,6 +1719,15 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setActualSize() {
       set({ canvasView: { fit: false, zoom: 1, panX: 0, panY: 0 } });
+    },
+
+    setCanvasFitScale(fitScale) {
+      if (!Number.isFinite(fitScale) || fitScale <= 0) return;
+      set((s) => (Math.abs(s.canvasFitScale - fitScale) < 1e-5 ? {} : { canvasFitScale: fitScale }));
+    },
+
+    stepZoom(factor) {
+      set((s) => ({ canvasView: nextZoomView(s.canvasView, s.canvasFitScale, factor) }));
     },
 
     setZoomValue(zoom) {
@@ -1384,7 +1763,7 @@ export const useAppStore = create<AppState>((set, get) => {
         previewLoading: false,
         previewError: null,
       });
-      if (old && old !== url) setTimeout(() => URL.revokeObjectURL(old), 1200);
+      if (old && old !== url) setTimeout(() => URL.revokeObjectURL(old), 0);
     },
 
     setPreviewError(message) {
@@ -1393,6 +1772,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     openExportPanel() {
       if (get().photos.length === 0) return;
+      if (get().cropDraft) get().commitCropDraft();
       const s = get();
       const dir = s.exportDir || s.appInfo?.defaultExportDir || "";
       set({
@@ -1414,6 +1794,34 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ exportFormat: format });
     },
 
+    setExportSizeMode(mode) {
+      set({ exportSizeMode: mode });
+    },
+    setExportPresetId(id) {
+      set({ exportPresetId: id, exportSizeMode: "preset" });
+    },
+    setCustomMaxDimension(value) {
+      set({ customMaxDimension: Math.round(Math.min(16384, Math.max(256, value || 2560))) });
+    },
+    setTargetSizeMb(value) {
+      set({ targetSizeMb: Math.min(50, Math.max(0.2, Number.isFinite(value) ? value : 2)) });
+    },
+    setJpegQuality(value) {
+      set({ jpegQuality: Math.round(Math.min(100, Math.max(75, value))) });
+    },
+    setNamingMode(mode) {
+      set({ namingMode: mode });
+    },
+    setNamingTemplate(value) {
+      set({ namingTemplate: value });
+    },
+    setExportScope(scope) {
+      set({ exportScope: scope });
+    },
+    setPhotoFilter(filter) {
+      set({ photoFilter: filter });
+    },
+
     setPreserveCamera(value) {
       set({ preserveCamera: value });
     },
@@ -1422,7 +1830,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ preserveCopyright: value });
     },
 
-    async runExport() {
+    async runExport(itemsOverride) {
       const s = get();
       if (s.exportRunning || !s.template || s.photos.length === 0) return;
       const dir = s.exportDir || s.appInfo?.defaultExportDir || "";
@@ -1431,17 +1839,37 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       if (!s.exportDir) set({ exportDir: dir });
-      const items = s.photos.map((photo) => ({
-        path: photo.path,
-        scene: buildSceneRequest(s, photo, false),
-      }));
+      const scopedPhotos = itemsOverride
+        ? null
+        : s.exportScope === "active" && s.activePath
+          ? s.photos.filter((p) => p.path === s.activePath)
+          : s.exportScope === "filtered"
+            ? filterPhotosForScope(s.photos, s.photoFilter, s.compositions)
+            : s.photos;
+      const items = itemsOverride ?? (scopedPhotos ?? []).map((photo) => {
+        const { template: _omit, ...sceneRest } = buildSceneRequest(s, photo, false);
+        void _omit;
+        return { path: photo.path, scene: sceneRest };
+      });
+      if (items.length === 0) {
+        get().pushToast({ tone: "warning", title: "当前范围内没有可导出的照片" });
+        return;
+      }
+      const sizing = resolveExportSizing(s);
       const request: ExportRequest = {
         items,
+        template: itemsOverride ? (s.lastExportRequest?.template ?? s.template) : s.template,
         dir,
         format: s.exportFormat,
         templateName: s.template.name || "MarginS",
         preserveCamera: s.preserveCamera,
         preserveCopyright: s.preserveCopyright,
+        maxDimension: sizing.maxDimension,
+        maxWidth: sizing.maxWidth,
+        targetBytes: sizing.targetBytes,
+        jpegQuality: s.jpegQuality,
+        namingMode: s.namingMode,
+        namingTemplate: s.namingTemplate,
       };
       set({
         exportRunning: true,
@@ -1449,6 +1877,7 @@ export const useAppStore = create<AppState>((set, get) => {
         exportSummary: null,
         exportError: null,
         exportProgress: null,
+        lastExportRequest: request,
       });
       try {
         const summary = await bridge.exportPhotos(request);
@@ -1476,6 +1905,63 @@ export const useAppStore = create<AppState>((set, get) => {
         const message = describeError(err);
         set({ exportError: message, exportRunning: false, exportCancelling: false });
         get().pushToast({ tone: "error", title: "导出失败", message, duration: 8000 });
+      }
+    },
+
+    async retryFailedExport() {
+      const s = get();
+      const last = s.lastExportRequest;
+      const summary = s.exportSummary;
+      if (!last || !summary || s.exportRunning) return;
+      const failedPaths = new Set(summary.items.filter((it) => !it.success && !it.skipped).map((it) => it.sourcePath));
+      const retryItems = last.items.filter((it) => failedPaths.has(it.path));
+      if (retryItems.length === 0) return;
+      await get().runExport(retryItems);
+    },
+
+    async copyActiveToClipboard() {
+      const s = get();
+      const photo = activePhotoOf(s);
+      if (!photo || !s.template || s.clipboardBusy) return;
+      set({ clipboardBusy: true });
+      try {
+        await bridge.copyPhotoToClipboard(photo.path, buildSceneRequest(s, photo, false), 2560);
+        get().pushToast({
+          tone: "success",
+          title: "成品已复制到剪贴板",
+          message: "长边不超过 2560 px，可直接粘贴到微信、聊天窗口或图像软件。",
+          duration: 3600,
+        });
+      } catch (err) {
+        get().pushToast({ tone: "error", title: "复制到剪贴板失败", message: describeError(err), duration: 6000 });
+      } finally {
+        set({ clipboardBusy: false });
+      }
+    },
+
+    async pasteFromClipboard() {
+      const s = get();
+      if (s.importing || s.clipboardBusy) return;
+      set({ clipboardBusy: true });
+      try {
+        const info = await bridge.readClipboardImage();
+        const current = get();
+        if (!current.photos.some((p) => p.path === info.path)) {
+          set({ photos: [...current.photos, info], activePath: info.path });
+        } else {
+          set({ activePath: info.path });
+        }
+        void get().loadThumbnails([info.path]);
+        get().pushToast({
+          tone: "success",
+          title: "已粘贴剪贴板图片",
+          message: info.fileName,
+          duration: 3200,
+        });
+      } catch (err) {
+        get().pushToast({ tone: "warning", title: "未粘贴图片", message: describeError(err), duration: 5200 });
+      } finally {
+        set({ clipboardBusy: false });
       }
     },
 
@@ -1508,18 +1994,14 @@ export const useAppStore = create<AppState>((set, get) => {
         const previewPng = await capturePreviewPng(s);
         const saved = await bridge.saveUserTemplate({ template, previewPng });
         await get().refreshTemplates();
-        const before = snapshotOf(s);
         const params = defaultParams(saved);
         if (saved.id === "cinema-black" && !s.barsUnlinked) params.bottomBarRatio = params.barRatio;
-        set({
+        pushStandaloneHistory({
           templateId: saved.id,
           template: saved,
           params,
           barsUnlinked: false,
-          past: [...s.past.slice(-59), before],
-          future: [],
-          dragBefore: null,
-        });
+        }, `保存模板：${saved.name}`);
         get().pushToast({
           tone: "success",
           title: `已保存为我的模板「${saved.name}」`,
@@ -1546,16 +2028,9 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         const saved = await bridge.saveUserTemplate({ template: updated, previewPng });
         await get().refreshTemplates();
-        const before = snapshotOf(s);
         const params = defaultParams(saved);
         if (saved.id === "cinema-black" && !s.barsUnlinked) params.bottomBarRatio = params.barRatio;
-        set({
-          template: saved,
-          params,
-          past: [...s.past.slice(-59), before],
-          future: [],
-          dragBefore: null,
-        });
+        pushStandaloneHistory({ template: saved, params }, "保存模板修改");
         get().pushToast({ tone: "success", title: `已保存模板「${saved.name}」`, duration: 3200 });
         return true;
       } catch (err) {

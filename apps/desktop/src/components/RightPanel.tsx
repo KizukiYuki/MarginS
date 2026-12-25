@@ -15,19 +15,19 @@ export default function RightPanel() {
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   return (
-    <aside className="flex w-[352px] shrink-0 flex-col border-l border-line/70 bg-surface-app/75">
+    <aside className="flex w-[364px] shrink-0 flex-col border-l border-line bg-surface-app">
       <Tabs.Root
         value={activeTab}
         onValueChange={(v) => setActiveTab(v as PanelTab)}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="shrink-0 px-3 pb-2 pt-3">
-          <Tabs.List className="grid grid-cols-3 gap-1 rounded-xl border border-line/70 bg-surface-panel/80 p-1">
+        <div className="shrink-0 border-b border-line px-6">
+          <Tabs.List className="grid grid-cols-3 gap-6">
             {TABS.map((tab) => (
               <Tabs.Trigger
                 key={tab.value}
                 value={tab.value}
-                className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-ui-small font-medium text-content-muted outline-none transition-all duration-150 hover:text-content-primary data-[state=active]:bg-surface-control data-[state=active]:text-content-strong data-[state=active]:shadow-sm"
+                className="-mb-px flex items-center justify-center gap-2 border-b-2 border-transparent py-4 text-ui-small font-normal text-content-muted outline-none transition-colors hover:text-content-strong data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-content-strong"
               >
                 {tab.icon}
                 {tab.label}
@@ -35,13 +35,13 @@ export default function RightPanel() {
             ))}
           </Tabs.List>
         </div>
-        <Tabs.Content value="border" className="panel-scroll px-4 pb-6 outline-none">
+        <Tabs.Content value="border" className="panel-scroll px-6 pb-8 pt-5 outline-none">
           <BorderPanel />
         </Tabs.Content>
-        <Tabs.Content value="text" className="panel-scroll px-4 pb-6 outline-none">
+        <Tabs.Content value="text" className="panel-scroll px-6 pb-8 pt-5 outline-none">
           <TextPanel />
         </Tabs.Content>
-        <Tabs.Content value="photo" className="panel-scroll px-4 pb-6 outline-none">
+        <Tabs.Content value="photo" className="panel-scroll px-6 pb-8 pt-5 outline-none">
           <PhotoPanel />
         </Tabs.Content>
       </Tabs.Root>

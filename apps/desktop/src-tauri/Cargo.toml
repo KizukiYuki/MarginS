@@ -27,6 +27,7 @@ parking_lot.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 rayon.workspace = true
+arboard.workspace = true
 tokio = { version = "1", features = ["sync"] }
 walkdir = "2"
 margin-domain = { path = "../../../crates/margin-domain" }

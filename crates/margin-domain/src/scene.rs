@@ -73,6 +73,12 @@ pub struct Composition {
     pub center_x: f64,
     #[serde(default = "default_center")]
     pub center_y: f64,
+    /// Clockwise rotation angle in degrees, normalized to (-180, 180]. Default 0.
+    #[serde(default)]
+    pub angle: f64,
+    /// Explicit target crop width/height ratio; `None` follows the photo/slot ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_ratio: Option<f64>,
 }
 
 impl Default for Composition {
@@ -81,11 +87,14 @@ impl Default for Composition {
             zoom: 1.0,
             center_x: 0.5,
             center_y: 0.5,
+            angle: 0.0,
+            crop_ratio: None,
         }
     }
 }
 
-/// The visible source rectangle (in source pixel coordinates) of a cover photo.
+/// The visible source window of a photo. Axis-aligned legacy fields hold the
+/// bounding box; `quad_src` holds exact TL/TR/BR/BL corners when rotated.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverTransform {
@@ -93,6 +102,8 @@ pub struct CoverTransform {
     pub src_y: f64,
     pub src_w: f64,
     pub src_h: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quad_src: Option<[[f64; 2]; 4]>,
 }
 
 /// Font selection override sent by the UI. When absent the template font is used.
@@ -356,7 +367,111 @@ fn eval_rect(
     Ok(RectF { x, y, w, h })
 }
 
-/// Compute the visible source crop for a cover photo.
+pub fn normalize_angle_degrees(angle: f64) -> f64 {
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    let mut a = angle % 360.0;
+    if a <= -180.0 {
+        a += 360.0;
+    } else if a > 180.0 {
+        a -= 360.0;
+    }
+    if a.abs() < 1e-12 { 0.0 } else { a }
+}
+
+pub fn is_default_composition(c: &Composition) -> bool {
+    let angle = normalize_angle_degrees(c.angle);
+    (c.zoom - 1.0).abs() < 1e-9
+        && (c.center_x - 0.5).abs() < 1e-9
+        && (c.center_y - 0.5).abs() < 1e-9
+        && angle.abs() < 1e-9
+        && c.crop_ratio.is_none()
+}
+
+fn finite_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() { v } else { fallback }
+}
+
+fn compute_crop_with_ratio(
+    source_w: f64,
+    source_h: f64,
+    default_ratio: f64,
+    composition: &Composition,
+) -> (CoverTransform, f64, f64) {
+    let sw = source_w.max(1.0);
+    let sh = source_h.max(1.0);
+    let zoom = finite_or(composition.zoom, 1.0).clamp(1.0, 8.0);
+    let cx = finite_or(composition.center_x, 0.5).clamp(0.0, 1.0);
+    let cy = finite_or(composition.center_y, 0.5).clamp(0.0, 1.0);
+    let angle = normalize_angle_degrees(composition.angle);
+    let ratio = composition
+        .crop_ratio
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(default_ratio)
+        .clamp(0.2, 5.0);
+
+    let theta = angle.to_radians();
+    let (sin_t, cos_t) = theta.sin_cos();
+    let c = cos_t.abs();
+    let s = sin_t.abs();
+
+    // Largest axis-aligned rectangle of ratio `ratio` inside the rotated source.
+    let base_w = (sw / (c + s / ratio)).min(sh / (s + c / ratio));
+    let crop_w = (base_w / zoom).max(1.0);
+    let crop_h = (crop_w / ratio).max(1.0);
+    let hw = crop_w * 0.5;
+    let hh = crop_h * 0.5;
+
+    // Projection half-extents of the window in unrotated source coordinates.
+    let ext_x = c * hw + s * hh;
+    let ext_y = s * hw + c * hh;
+
+    // Rotate window-center offset into source coordinates, then clamp so all
+    // four source corners stay strictly inside [0, SW] × [0, SH].
+    let ox = (cx - 0.5) * sw;
+    let oy = (cy - 0.5) * sh;
+    let want_x = sw * 0.5 + (cos_t * ox + sin_t * oy);
+    let want_y = sh * 0.5 + (-sin_t * ox + cos_t * oy);
+    let min_cx = ext_x.min(sw * 0.5);
+    let max_cx = (sw - ext_x).max(min_cx);
+    let min_cy = ext_y.min(sh * 0.5);
+    let max_cy = (sh - ext_y).max(min_cy);
+    let center_x = want_x.clamp(min_cx, max_cx);
+    let center_y = want_y.clamp(min_cy, max_cy);
+
+    let to_source = |dx: f64, dy: f64| -> [f64; 2] {
+        [
+            (center_x + cos_t * dx + sin_t * dy).clamp(0.0, sw),
+            (center_y - sin_t * dx + cos_t * dy).clamp(0.0, sh),
+        ]
+    };
+    let quad = [
+        to_source(-hw, -hh), // TL
+        to_source(hw, -hh),  // TR
+        to_source(hw, hh),   // BR
+        to_source(-hw, hh),  // BL
+    ];
+    let rotated = angle.abs() > 1e-9;
+    let src_x = quad.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+    let src_y = quad.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    let src_w = quad.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - src_x;
+    let src_h = quad.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - src_y;
+
+    (
+        CoverTransform {
+            src_x,
+            src_y,
+            src_w,
+            src_h,
+            quad_src: if rotated { Some(quad) } else { None },
+        },
+        crop_w,
+        crop_h,
+    )
+}
+
+/// Compute the visible source crop for a cover photo (supports angle/ratio).
 pub fn cover_transform(
     source_w: f64,
     source_h: f64,
@@ -364,34 +479,41 @@ pub fn cover_transform(
     slot_h: f64,
     composition: &Composition,
 ) -> CoverTransform {
-    let zoom = if composition.zoom.is_finite() {
-        composition.zoom.clamp(1.0, 8.0)
+    compute_crop_with_ratio(source_w, source_h, slot_w / slot_h.max(1.0), composition).0
+}
+
+/// Logical width/height ratio of the sampled window in `CoverTransform`.
+pub fn cover_window_ratio(cover: &CoverTransform) -> f64 {
+    if let Some(q) = cover.quad_src {
+        let dx = q[1][0] - q[0][0];
+        let dy = q[1][1] - q[0][1];
+        let top = (dx * dx + dy * dy).sqrt();
+        let lx = q[3][0] - q[0][0];
+        let ly = q[3][1] - q[0][1];
+        let left = (lx * lx + ly * ly).sqrt();
+        if left > 1e-9 {
+            return top / left;
+        }
+    }
+    cover.src_w / cover.src_h.max(1e-9)
+}
+
+fn contain_rect(frame: RectF, ratio: f64) -> RectF {
+    let r = ratio.clamp(0.2, 5.0);
+    let frame_ratio = frame.w / frame.h.max(1e-9);
+    if (frame_ratio - r).abs() < 1e-9 {
+        return frame;
+    }
+    let (w, h) = if frame_ratio > r {
+        (frame.h * r, frame.h)
     } else {
-        1.0
+        (frame.w, frame.w / r)
     };
-    let cx = if composition.center_x.is_finite() {
-        composition.center_x.clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    let cy = if composition.center_y.is_finite() {
-        composition.center_y.clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    let scale0 = (slot_w / source_w).max(slot_h / source_h);
-    let scale = scale0 * zoom;
-    let crop_w = (slot_w / scale).min(source_w).max(1.0);
-    let crop_h = (slot_h / scale).min(source_h).max(1.0);
-    let center_src_x = cx * source_w;
-    let center_src_y = cy * source_h;
-    let src_x = (center_src_x - crop_w / 2.0).clamp(0.0, (source_w - crop_w).max(0.0));
-    let src_y = (center_src_y - crop_h / 2.0).clamp(0.0, (source_h - crop_h).max(0.0));
-    CoverTransform {
-        src_x,
-        src_y,
-        src_w: crop_w,
-        src_h: crop_h,
+    RectF {
+        x: frame.x + (frame.w - w) * 0.5,
+        y: frame.y + (frame.h - h) * 0.5,
+        w,
+        h,
     }
 }
 
@@ -403,12 +525,23 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
     }
     let sw = req.source.width as f64;
     let sh = req.source.height as f64;
-    let short_edge = sw.min(sh);
+    let primary_photo_fit = req.template.layers.iter().find_map(|l| match l {
+        LayerSpec::Photo(p) => Some(p.fit.as_str()),
+        _ => None,
+    });
+    let natural_crop_active = primary_photo_fit == Some("natural") && !is_default_composition(&req.composition);
+    let (template_sw, template_sh) = if natural_crop_active {
+        let (_, cw, ch) = compute_crop_with_ratio(sw, sh, sw / sh, &req.composition);
+        (cw.round().max(1.0), ch.round().max(1.0))
+    } else {
+        (sw, sh)
+    };
+    let short_edge = template_sw.min(template_sh);
 
     // 1. Parameter values: defaults overlaid with clamped user overrides.
     let mut base = HashMap::new();
-    base.insert("SW".to_string(), sw);
-    base.insert("SH".to_string(), sh);
+    base.insert("SW".to_string(), template_sw);
+    base.insert("SH".to_string(), template_sh);
     let mut param_values: IndexMap<String, f64> = IndexMap::new();
     for (key, spec) in &req.template.params {
         let raw = req.params.get(key).copied().unwrap_or(spec.default);
@@ -487,18 +620,28 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                 });
             }
             LayerSpec::Photo(p) => {
-                let frame = eval_rect(&p.id, &p.frame, &mut resolver)?;
-                if frame.w < 1.0 || frame.h < 1.0 {
+                let slot_frame = eval_rect(&p.id, &p.frame, &mut resolver)?;
+                if slot_frame.w < 1.0 || slot_frame.h < 1.0 {
                     return Err(SolveError::InvalidGeometry {
                         id: p.id.clone(),
                         reason: "照片槽尺寸必须大于 0".into(),
                     });
                 }
-                let cover = if p.fit == "cover" {
+                let needs_cover = p.fit == "cover" || (p.fit == "natural" && !is_default_composition(&req.composition));
+                if p.fit == "cover" {
                     has_cover = true;
-                    Some(cover_transform(sw, sh, frame.w, frame.h, &req.composition))
+                }
+                let (cover, frame) = if needs_cover {
+                    let default_ratio = if p.fit == "cover" { slot_frame.w / slot_frame.h } else { sw / sh };
+                    let (cov, _, _) = compute_crop_with_ratio(sw, sh, default_ratio, &req.composition);
+                    let draw_ratio = if p.fit == "cover" {
+                        req.composition.crop_ratio.filter(|r| r.is_finite() && *r > 0.0).unwrap_or(slot_frame.w / slot_frame.h)
+                    } else {
+                        cover_window_ratio(&cov)
+                    };
+                    (Some(cov), contain_rect(slot_frame, draw_ratio))
                 } else {
-                    None
+                    (None, slot_frame)
                 };
                 natural_layers.push(ResolvedLayer::Photo {
                     id: p.id.clone(),
@@ -739,4 +882,138 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
         }),
         missing_policy,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angle_normalization_and_default_detection() {
+        assert_eq!(normalize_angle_degrees(0.0), 0.0);
+        assert_eq!(normalize_angle_degrees(190.0), -170.0);
+        assert_eq!(normalize_angle_degrees(-180.0), 180.0);
+        assert_eq!(normalize_angle_degrees(540.0), 180.0);
+        assert_eq!(normalize_angle_degrees(f64::NAN), 0.0);
+        assert!(is_default_composition(&Composition::default()));
+        assert!(!is_default_composition(&Composition { angle: 0.2, ..Default::default() }));
+    }
+
+    #[test]
+    fn thousand_random_crop_windows_stay_inside_and_keep_ratio() {
+        let mut seed: u64 = 0x9E3779B97F4A7C15;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        for i in 0..1500 {
+            let sw = 2000.0 + next() * 6000.0;
+            let sh = 1500.0 + next() * 5000.0;
+            let angle = next() * 90.0 - 45.0;
+            let ratio = if i % 3 == 0 { None } else { Some(0.25 + next() * 4.0) };
+            let comp = Composition {
+                zoom: 1.0 + next() * 5.0,
+                center_x: next(),
+                center_y: next(),
+                angle,
+                crop_ratio: ratio,
+            };
+            let cov = cover_transform(sw, sh, sw, sh, &comp);
+            let r = ratio.unwrap_or(sw / sh).clamp(0.2, 5.0);
+            if let Some(q) = cov.quad_src {
+                for p in q {
+                    assert!(p[0] >= -1e-6 && p[0] <= sw + 1e-6, "x out of bounds: {p:?} sw={sw}");
+                    assert!(p[1] >= -1e-6 && p[1] <= sh + 1e-6, "y out of bounds: {p:?} sh={sh}");
+                }
+                let (w, h) = {
+                    let q = q;
+                    let top = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
+                    let left = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
+                    (top, left)
+                };
+                assert!((w / h - r).abs() < 1e-6, "ratio mismatch: {} vs {r}", w / h);
+            } else {
+                assert!(angle.abs() < 1e-9);
+                assert!((cov.src_w / cov.src_h - r).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn cover_transform_angle_zero_matches_legacy_axis_aligned() {
+        for (zoom, cx, cy) in [(1.0, 0.5, 0.5), (2.0, 0.2, 0.8), (1.4, 1.0, 0.0)] {
+            let comp = Composition { zoom, center_x: cx, center_y: cy, angle: 0.0, crop_ratio: None };
+            let cov = cover_transform(6000.0, 4000.0, 6000.0, 2555.0, &comp);
+            let scale0 = (6000.0f64 / 6000.0).max(2555.0 / 4000.0);
+            let cw = (6000.0 / (scale0 * zoom)).min(6000.0);
+            let ch = (2555.0 / (scale0 * zoom)).min(4000.0);
+            assert!((cov.src_w - cw).abs() < 1e-9);
+            assert!((cov.src_h - ch).abs() < 1e-9);
+            assert_eq!(cov.quad_src, None);
+        }
+    }
+
+    fn test_req(template_id: &str, comp: Composition) -> SceneRequest {
+        SceneRequest {
+            template: crate::builtin_template(template_id).unwrap(),
+            params: Default::default(),
+            text: TextOverrides::default(),
+            author: "Kizuki".into(),
+            metadata: PhotoMetadata::default(),
+            source: SourceSize { width: 6000, height: 4000 },
+            composition: comp,
+            preview: false,
+            max_dimension: None,
+        }
+    }
+
+    #[test]
+    fn natural_white_paper_one_to_one_wraps_crop_and_rotates_without_changing_cover_slot() {
+        let base_layout = solve_scene(&test_req("white-paper", Composition::default())).unwrap();
+        let comp = Composition { crop_ratio: Some(1.0), ..Default::default() };
+        let sq = solve_scene(&test_req("white-paper", comp)).unwrap();
+        let photo = sq.layers.iter().find_map(|l| match l {
+            ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
+            _ => None,
+        }).unwrap();
+        assert!((photo.0.w - photo.0.h).abs() < 1e-6);
+        assert!(photo.1.is_some());
+        assert!(sq.natural_canvas.width.abs_diff(sq.natural_canvas.height) < 260);
+
+        let rot = solve_scene(&test_req("white-paper", Composition { angle: 15.0, crop_ratio: Some(1.0), ..Default::default() })).unwrap();
+        let rphoto = rot.layers.iter().find_map(|l| match l {
+            ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
+            _ => None,
+        }).unwrap();
+        assert!(rphoto.1.unwrap().quad_src.is_some());
+        assert!((rphoto.0.w - rphoto.0.h).abs() < 2.0);
+        let _ = base_layout;
+
+        let c0 = solve_scene(&test_req("cinema-black", Composition::default())).unwrap();
+        let c1 = solve_scene(&test_req("cinema-black", Composition { angle: 17.0, crop_ratio: Some(1.0), ..Default::default() })).unwrap();
+        assert_eq!(c0.natural_canvas, c1.natural_canvas);
+        let cf0 = c0.layers.iter().find_map(|l| match l { ResolvedLayer::Photo { frame, .. } => Some(*frame), _ => None }).unwrap();
+        let cf1 = c1.layers.iter().find_map(|l| match l { ResolvedLayer::Photo { frame, .. } => Some(*frame), _ => None }).unwrap();
+        assert!(cf1.w <= cf0.w + 1e-6 && cf1.h <= cf0.h + 1e-6);
+    }
+
+    #[test]
+    fn cross_language_golden_vectors_match_frontend() {
+        let a = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
+            angle: 15.0, crop_ratio: Some(1.0), ..Default::default()
+        }).quad_src.unwrap();
+        let exp_a = [[1000.0, 845.299462], [4154.700538, 0.0], [5000.0, 3154.700538], [1845.299462, 4000.0]];
+        for i in 0..4 {
+            assert!((a[i][0] - exp_a[i][0]).abs() < 1e-5, "a[{i}] x {}", a[i][0]);
+            assert!((a[i][1] - exp_a[i][1]).abs() < 1e-5, "a[{i}] y {}", a[i][1]);
+        }
+        let b = cover_transform(6000.0, 4000.0, 6000.0, 2555.0, &Composition {
+            angle: -12.5, crop_ratio: None, zoom: 1.4, center_x: 0.3, center_y: 0.6,
+        }).quad_src.unwrap();
+        let exp_b = [[369.691995, 862.923833], [4285.714286, 1731.085074], [3916.022291, 3398.657899], [0.0, 2530.496659]];
+        for i in 0..4 {
+            assert!((b[i][0] - exp_b[i][0]).abs() < 1e-5, "b[{i}] x {}", b[i][0]);
+            assert!((b[i][1] - exp_b[i][1]).abs() < 1e-5, "b[{i}] y {}", b[i][1]);
+        }
+    }
 }

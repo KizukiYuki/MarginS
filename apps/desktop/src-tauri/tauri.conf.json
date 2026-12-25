@@ -21,7 +21,7 @@
         "center": true,
         "resizable": true,
         "dragDropEnabled": true,
-        "backgroundColor": "#111214"
+        "backgroundColor": "#FAFAF9"
       }
     ],
     "security": {

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Crop as CropIcon,
   Loader2,
   Maximize2,
   Minus,
@@ -10,6 +11,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { schedulePreview } from "../lib/previewScheduler";
+import { computeCropWindow, panCropComposition } from "../lib/cropGeometry";
+import CropOverlay from "./CropOverlay";
 import { clampComposition, DEFAULT_COMPOSITION, useAppStore } from "../store/useAppStore";
 import type { Composition, CoverTransform, PhotoResolved, TextResolved } from "../types";
 import { Tooltip } from "./ui";
@@ -32,7 +35,7 @@ type DragState =
       moved: boolean;
     }
   | {
-      mode: "composition";
+      mode: "composition" | "crop";
       pointerId: number;
       startClientX: number;
       startClientY: number;
@@ -44,6 +47,8 @@ type DragState =
       slotH: number;
       sourceW: number;
       sourceH: number;
+      winW: number;
+      winH: number;
       moved: boolean;
     };
 
@@ -79,8 +84,14 @@ export default function CanvasStage() {
   const textLetterSpacingEm = useAppStore((s) => s.textLetterSpacingEm);
   const author = useAppStore((s) => s.author);
   const cameraAliases = useAppStore((s) => s.cameraAliases);
+  const cropDraft = useAppStore((s) => s.cropDraft);
+  const cropActive = Boolean(cropDraft && cropDraft.path === activePath);
   const composition = useAppStore((s) =>
-    activePath ? s.compositions[activePath] ?? DEFAULT_COMPOSITION : DEFAULT_COMPOSITION,
+    s.cropDraft && s.cropDraft.path === s.activePath
+      ? s.cropDraft.draft
+      : s.activePath
+        ? s.compositions[s.activePath] ?? DEFAULT_COMPOSITION
+        : DEFAULT_COMPOSITION,
   );
 
   const previewUrl = useAppStore((s) => s.previewUrl);
@@ -94,10 +105,15 @@ export default function CanvasStage() {
   const setFitView = useAppStore((s) => s.setFitView);
   const setActualSize = useAppStore((s) => s.setActualSize);
   const setZoomValue = useAppStore((s) => s.setZoomValue);
+  const stepZoomAction = useAppStore((s) => s.stepZoom);
   const setPan = useAppStore((s) => s.setPan);
   const setCompositionLive = useAppStore((s) => s.setCompositionLive);
   const commitInteraction = useAppStore((s) => s.commitInteraction);
   const commitTextContent = useAppStore((s) => s.commitTextContent);
+  const updateCropDraft = useAppStore((s) => s.updateCropDraft);
+  const commitCropDraft = useAppStore((s) => s.commitCropDraft);
+  const cancelCropDraft = useAppStore((s) => s.cancelCropDraft);
+  const enterCrop = useAppStore((s) => s.enterCrop);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -188,6 +204,10 @@ export default function CanvasStage() {
     return Math.max(0.005, Math.min(availW / canvasW, availH / canvasH, 8));
   }, [header, viewport.w, viewport.h, canvasW, canvasH]);
 
+  useEffect(() => {
+    useAppStore.getState().setCanvasFitScale(fitScale);
+  }, [fitScale]);
+
   const scale = canvasView.fit ? fitScale : canvasView.zoom;
   const dispW = canvasW * scale;
   const dispH = canvasH * scale;
@@ -251,11 +271,11 @@ export default function CanvasStage() {
 
   // --- Inline caption editing ------------------------------------------------
   const beginInlineEdit = useCallback(() => {
-    if (!textLayer) return;
+    if (cropActive || !textLayer) return;
     setActiveTab("text");
     setInlineEdit(textContent);
     suppressClickRef.current = true;
-  }, [textLayer, textContent, setActiveTab]);
+  }, [cropActive, textLayer, textContent, setActiveTab]);
 
   useEffect(() => {
     if (inlineEdit !== null) {
@@ -291,6 +311,14 @@ export default function CanvasStage() {
         }
         store.setZoomValue(next);
       };
+      if (store.cropDraft && store.cropDraft.path === store.activePath && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        if (hit?.inPhoto) {
+          const d = store.cropDraft.draft;
+          store.updateCropDraft({ ...d, zoom: Math.min(8, Math.max(1, d.zoom * Math.exp(-e.deltaY * 0.0014))) });
+          return;
+        }
+      }
       const covers = Boolean(
         hit &&
           isCover &&
@@ -380,6 +408,32 @@ export default function CanvasStage() {
     if (e.button !== 0) return;
     const hit = hitTest(e.clientX, e.clientY);
     if (!hit || !photo) return;
+    if (cropActive && hit.inPhoto && hasCurrentPreview) {
+      e.preventDefault();
+      suppressClickRef.current = false;
+      const comp = clampComposition(composition);
+      const win = computeCropWindow(photo.width, photo.height, photo.width / photo.height, comp);
+      dragRef.current = {
+        mode: "crop",
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startCanvasX: hit.x,
+        startCanvasY: hit.y,
+        startComp: comp,
+        cover: photoLayer?.cover ? { ...photoLayer.cover } : { srcX: 0, srcY: 0, srcW: photo.width, srcH: photo.height },
+        slotW: photoLayer?.frame.w ?? win.cropW,
+        slotH: photoLayer?.frame.h ?? win.cropH,
+        sourceW: photo.width,
+        sourceH: photo.height,
+        winW: win.cropW,
+        winH: win.cropH,
+        moved: false,
+      };
+      setDraggingMode("composition");
+      el.setPointerCapture(e.pointerId);
+      return;
+    }
     if (isCover && hit.inPhoto && photoLayer?.cover && hasCurrentPreview) {
       e.preventDefault();
       suppressClickRef.current = false;
@@ -397,6 +451,8 @@ export default function CanvasStage() {
         slotH: photoLayer.frame.h,
         sourceW: photo.width,
         sourceH: photo.height,
+        winW: photoLayer.cover.srcW,
+        winH: photoLayer.cover.srcH,
         moved: false,
       };
       setDraggingMode("composition");
@@ -421,6 +477,22 @@ export default function CanvasStage() {
       const dy = e.clientY - drag.startY;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
       setPan(drag.startPanX + dx, drag.startPanY + dy);
+    } else if (drag.mode === "crop") {
+      const p = clientToCanvas(e.clientX, e.clientY);
+      if (!p || !photo) return;
+      const dxCanvas = p.x - drag.startCanvasX;
+      const dyCanvas = p.y - drag.startCanvasY;
+      updateCropDraft(panCropComposition(
+        drag.startComp,
+        dxCanvas,
+        dyCanvas,
+        drag.slotW,
+        drag.slotH,
+        drag.winW,
+        drag.winH,
+        drag.sourceW,
+        drag.sourceH,
+      ));
     } else {
       const p = clientToCanvas(e.clientX, e.clientY);
       if (!p) return;
@@ -436,6 +508,8 @@ export default function CanvasStage() {
         zoom: drag.startComp.zoom,
         centerX: Math.min(1, Math.max(0, drag.startComp.centerX + deltaX)),
         centerY: Math.min(1, Math.max(0, drag.startComp.centerY + deltaY)),
+        angle: drag.startComp.angle,
+        cropRatio: drag.startComp.cropRatio,
       };
       setCompositionLive(next);
     }
@@ -449,7 +523,7 @@ export default function CanvasStage() {
     } catch {
       /* ignore */
     }
-    if (drag.mode === "composition") {
+    if (drag.mode === "composition" || drag.mode === "crop") {
       if (drag.moved) {
         commitInteraction();
         suppressClickRef.current = true;
@@ -483,16 +557,20 @@ export default function CanvasStage() {
 
   // --- Zoom buttons ----------------------------------------------------------
   const stepZoom = (factor: number) => {
-    const next = Math.min(8, Math.max(0.05, scale * factor));
     if (canvasView.fit) setPan(0, 0);
-    setZoomValue(next);
+    stepZoomAction(factor);
   };
 
   const zoomPct = Math.round(scale * 100);
   const showSpinner = !hasCurrentPreview && !previewError;
-  const coverHint = isCover
-    ? "拖动照片调整构图 · 滚轮缩放照片 · Ctrl+滚轮缩放视图"
-    : "此边框完整保留原图，不需要裁切构图";
+  const customizedComp = Boolean(composition && (composition.cropRatio != null || Math.abs(composition.angle ?? 0) > 1e-4));
+  const coverHint = cropActive
+    ? "拖动画面微调位置 · 滚轮缩放取景"
+    : isCover
+      ? "拖动照片调整构图 · 滚轮缩放照片 · Ctrl+滚轮缩放视图"
+      : customizedComp
+        ? "已应用裁切/旋转 · 按 R 继续调整构图"
+        : "此边框完整保留原图 · 按 R 可裁切或旋转";
 
   const inlineBox = (() => {
     if (inlineEdit === null || !textLayer || !hasCurrentPreview) return null;
@@ -512,7 +590,7 @@ export default function CanvasStage() {
       : "grab"
     : draggingMode === "composition"
       ? "grabbing"
-      : isCover && hoverRegion === "photo" && hasCurrentPreview
+      : (isCover || cropActive) && hoverRegion === "photo" && hasCurrentPreview
         ? "grab"
         : hoverRegion === "text"
           ? "text"
@@ -633,8 +711,23 @@ export default function CanvasStage() {
           </div>
         ) : null}
 
+        <CropOverlay
+          active={cropActive}
+          composition={composition}
+          sourceWidth={photo?.width ?? 1}
+          sourceHeight={photo?.height ?? 1}
+          defaultRatio={isCover ? (photoLayer ? photoLayer.frame.w / Math.max(1, photoLayer.frame.h) : (photo?.width ?? 1) / (photo?.height ?? 1)) : (photo?.width ?? 1) / (photo?.height ?? 1)}
+          frame={photoLayer?.frame ?? null}
+          viewport={viewport}
+          imgRect={{ left: imgLeft, top: imgTop, width: dispW, height: dispH }}
+          naturalCanvas={{ width: canvasW, height: canvasH }}
+          onChange={(patch) => updateCropDraft(patch)}
+          onCommit={commitCropDraft}
+          onCancel={cancelCropDraft}
+        />
+
         {/* Hint pills */}
-        {inlineEdit !== null ? (
+        {cropActive ? null : inlineEdit !== null ? (
           <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-line bg-surface-app/90 px-3 py-1.5 text-ui-caption text-content-secondary shadow backdrop-blur">
             Enter 确认 · Esc 取消
           </div>
@@ -651,6 +744,18 @@ export default function CanvasStage() {
       {/* Status bar */}
       <div className="flex min-h-[36px] shrink-0 items-center justify-between gap-3 border-t border-line/70 bg-surface-panel/95 px-3 py-1 text-ui-caption text-content-muted">
         <div className="flex shrink-0 items-center gap-1">
+          <Tooltip content={cropActive ? "确认裁切与旋转（Enter）" : "裁切与旋转（R）"}>
+            <button
+              type="button"
+              onClick={() => (cropActive ? commitCropDraft() : enterCrop())}
+              disabled={!photo}
+              className={`inline-flex min-h-[26px] items-center gap-1 border px-2.5 transition-colors ${
+                cropActive ? "border-accent bg-accent text-on-accent" : "border-line text-content-secondary hover:bg-surface-panel"
+              }`}
+            >
+              <CropIcon size={12} /> {cropActive ? "完成裁切" : "裁切"}
+            </button>
+          </Tooltip>
           <Tooltip content="适合窗口（0）">
             <button
               type="button"
@@ -704,7 +809,13 @@ export default function CanvasStage() {
               ) : (
                 <span className="font-mono text-ui-caption text-content-faint">计算中…</span>
               )}
-              {isCover ? <span className="chip-muted ml-1 hidden lg:inline-flex">裁切构图</span> : <span className="chip-muted ml-1 hidden lg:inline-flex">完整保留原图</span>}
+              {customizedComp ? (
+                <span className="chip-muted ml-1 hidden lg:inline-flex">自定义裁切{(composition.angle ?? 0) !== 0 ? ` · ${(composition.angle ?? 0).toFixed(1)}°` : ""}</span>
+              ) : isCover ? (
+                <span className="chip-muted ml-1 hidden lg:inline-flex">裁切构图</span>
+              ) : (
+                <span className="chip-muted ml-1 hidden lg:inline-flex">完整保留原图</span>
+              )}
             </>
           ) : (
             <span>未选择照片</span>

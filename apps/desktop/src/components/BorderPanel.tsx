@@ -79,35 +79,36 @@ export default function BorderPanel() {
   return (
     <div className="space-y-4">
       {/* Current template card */}
-      <div className="overflow-hidden rounded-2xl border border-line/80 bg-surface-panel/80">
-        <div className="relative aspect-[16/9] w-full overflow-hidden bg-surface-inset">
+      <div className="border border-line bg-surface-app">
+        <div className="aspect-[16/9] w-full overflow-hidden border-b border-line bg-surface-panel">
           {previewUrl ? (
             <img src={previewUrl} alt={template.name} className="h-full w-full object-cover" draggable={false} />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-surface-control to-surface-app text-content-faint">
+            <div className="flex h-full w-full items-center justify-center text-content-faint">
               <Images size={24} />
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-          <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
+        </div>
+        <div className="space-y-3 p-4">
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate text-ui-label font-semibold text-white drop-shadow">{template.name}</span>
-                {isBuiltin ? <span className="chip bg-white/15 text-white/90 backdrop-blur">内置</span> : <span className="chip bg-accent/90 text-on-accent">我的模板</span>}
-                {modified ? <span className="chip bg-warning-solid text-on-warning">已修改</span> : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="serif-heading truncate text-[18px] text-content-strong">{template.name}</span>
+                {isBuiltin ? <span className="chip-muted">内置</span> : <span className="chip-accent">我的模板</span>}
+                {modified ? <span className="chip-warn">已修改</span> : null}
               </div>
-              <p className="mt-1 line-clamp-2 text-ui-caption leading-relaxed text-white/70">
+              <p className="mt-1.5 line-clamp-2 text-ui-caption leading-relaxed text-content-muted">
                 {template.description ?? "自定义边框模板"}
               </p>
             </div>
-            <button
-              type="button"
-              className="btn shrink-0 border border-white/20 bg-black/45 px-2.5 py-1.5 text-ui-caption text-white backdrop-blur hover:bg-black/65"
-              onClick={(e) => openGallery(rectFromElement(e.currentTarget))}
-            >
-              切换边框
-            </button>
           </div>
+          <button
+            type="button"
+            className="btn-secondary w-full py-1.5"
+            onClick={(e) => openGallery(rectFromElement(e.currentTarget))}
+          >
+            <Images size={13} /> 切换边框
+          </button>
         </div>
       </div>
 

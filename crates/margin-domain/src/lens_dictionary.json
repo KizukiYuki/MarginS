@@ -1,0 +1,338 @@
+[
+  {
+    "raw": "SONY FE 35mm F1.8",
+    "display": "Sony 35mm F1.8"
+  },
+  {
+    "raw": "SONY FE 35mm F1.4 GM",
+    "display": "Sony 35mm F1.4 GM"
+  },
+  {
+    "raw": "Sony FE 24-70mm F2.8 GM II",
+    "display": "Sony 24-70mm F2.8 GM"
+  },
+  {
+    "raw": "SONY FE 24-105mm F4 G OSS",
+    "display": "Sony 24-105mm F4 G"
+  },
+  {
+    "raw": "SONY FE 50mm F1.8",
+    "display": "Sony 50mm F1.8"
+  },
+  {
+    "raw": "SONY FE 50mm F1.2 GM",
+    "display": "Sony 50mm F1.2 GM"
+  },
+  {
+    "raw": "SONY FE 85mm F1.8",
+    "display": "Sony 85mm F1.8"
+  },
+  {
+    "raw": "SONY FE 85mm F1.4 GM",
+    "display": "Sony 85mm F1.4 GM"
+  },
+  {
+    "raw": "SONY FE 16-35mm F2.8 GM II",
+    "display": "Sony 16-35mm F2.8 GM"
+  },
+  {
+    "raw": "SONY FE 70-200mm F2.8 GM OSS II",
+    "display": "Sony 70-200mm F2.8 GM"
+  },
+  {
+    "raw": "SONY FE 24mm F2.8 G",
+    "display": "Sony 24mm F2.8 G"
+  },
+  {
+    "raw": "SONY FE 40mm F2.5 G",
+    "display": "Sony 40mm F2.5 G"
+  },
+  {
+    "raw": "SONY E 18-135mm F3.5-5.6 OSS",
+    "display": "Sony 18-135mm F3.5-5.6"
+  },
+  {
+    "raw": "Canon RF 35mm F1.8 MACRO IS STM",
+    "display": "Canon 35mm F1.8"
+  },
+  {
+    "raw": "Canon RF 24-70mm F2.8 L IS USM",
+    "display": "Canon 24-70mm F2.8 L"
+  },
+  {
+    "raw": "Canon RF 70-200mm F2.8 L IS USM",
+    "display": "Canon 70-200mm F2.8 L"
+  },
+  {
+    "raw": "Canon RF 50mm F1.2 L USM",
+    "display": "Canon 50mm F1.2 L"
+  },
+  {
+    "raw": "Canon RF 50mm F1.8 STM",
+    "display": "Canon 50mm F1.8"
+  },
+  {
+    "raw": "Canon RF 15-35mm F2.8 L IS USM",
+    "display": "Canon 15-35mm F2.8 L"
+  },
+  {
+    "raw": "Canon RF 85mm F1.2 L USM",
+    "display": "Canon 85mm F1.2 L"
+  },
+  {
+    "raw": "Canon RF 24-105mm F4 L IS USM",
+    "display": "Canon 24-105mm F4 L"
+  },
+  {
+    "raw": "Canon EF 35mm f/1.4L II USM",
+    "display": "Canon 35mm F1.4 L"
+  },
+  {
+    "raw": "Canon EF 50mm f/1.8 STM",
+    "display": "Canon 50mm F1.8"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 35mm f/1.8 S",
+    "display": "Nikon 35mm F1.8 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 50mm f/1.8 S",
+    "display": "Nikon 50mm F1.8 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 85mm f/1.8 S",
+    "display": "Nikon 85mm F1.8 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 24-70mm f/2.8 S",
+    "display": "Nikon 24-70mm F2.8 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 24-120mm f/4 S",
+    "display": "Nikon 24-120mm F4 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 14-24mm f/2.8 S",
+    "display": "Nikon 14-24mm F2.8 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 40mm f/2",
+    "display": "Nikon 40mm F2"
+  },
+  {
+    "raw": "NIKON AF-S 50mm f/1.8G",
+    "display": "Nikon 50mm F1.8"
+  },
+  {
+    "raw": "FUJIFILM XF35mmF1.4 R",
+    "display": "Fujifilm 35mm F1.4"
+  },
+  {
+    "raw": "FUJIFILM XF 35mm F2 R WR",
+    "display": "Fujifilm 35mm F2"
+  },
+  {
+    "raw": "FUJIFILM XF 23mm F1.4 R LM WR",
+    "display": "Fujifilm 23mm F1.4 LM"
+  },
+  {
+    "raw": "FUJIFILM XF 33mm F1.4 R LM WR",
+    "display": "Fujifilm 33mm F1.4 LM"
+  },
+  {
+    "raw": "FUJIFILM XF 16-55mm F2.8 R LM WR II",
+    "display": "Fujifilm 16-55mm F2.8 LM"
+  },
+  {
+    "raw": "FUJIFILM XF 18-55mm F2.8-4 R LM OIS",
+    "display": "Fujifilm 18-55mm F2.8-4 LM"
+  },
+  {
+    "raw": "FUJIFILM XF 56mm F1.2 R WR",
+    "display": "Fujifilm 56mm F1.2"
+  },
+  {
+    "raw": "FUJIFILM XF 27mm F2.8 R WR",
+    "display": "Fujifilm 27mm F2.8"
+  },
+  {
+    "raw": "Panasonic LUMIX S 20-60mm F3.5-5.6",
+    "display": "Panasonic 20-60mm F3.5-5.6"
+  },
+  {
+    "raw": "Panasonic LUMIX S 50mm F1.8",
+    "display": "Panasonic 50mm F1.8"
+  },
+  {
+    "raw": "Panasonic LEICA DG SUMMILUX 25mm F1.4 II ASPH.",
+    "display": "Panasonic 25mm F1.4"
+  },
+  {
+    "raw": "Olympus M.Zuiko Digital ED 12-40mm F2.8 PRO II",
+    "display": "OM System 12-40mm F2.8"
+  },
+  {
+    "raw": "OLYMPUS M.ZUIKO DIGITAL 45mm 1:1.8",
+    "display": "Olympus 45mm F1.8"
+  },
+  {
+    "raw": "Sigma 35mm F1.4 DG DN | Art 016",
+    "display": "Sigma 35mm F1.4 Art"
+  },
+  {
+    "raw": "Sigma 35mm F1.4 DG HSM | Art",
+    "display": "Sigma 35mm F1.4 Art"
+  },
+  {
+    "raw": "Sigma 24-70mm F2.8 DG DN | Art",
+    "display": "Sigma 24-70mm F2.8 Art"
+  },
+  {
+    "raw": "Sigma 50mm F1.4 DG HSM | Art",
+    "display": "Sigma 50mm F1.4 Art"
+  },
+  {
+    "raw": "Sigma 85mm F1.4 DG DN | Art 020",
+    "display": "Sigma 85mm F1.4 Art"
+  },
+  {
+    "raw": "Sigma 18-50mm F2.8 DC DN | Contemporary 021",
+    "display": "Sigma 18-50mm F2.8"
+  },
+  {
+    "raw": "Sigma 28-70mm F2.8 DG DN | Contemporary",
+    "display": "Sigma 28-70mm F2.8"
+  },
+  {
+    "raw": "TAMRON 28-75mm F/2.8 Di III VXD G2 A063",
+    "display": "Tamron 28-75mm F2.8"
+  },
+  {
+    "raw": "Tamron 28-200mm F/2.8-5.6 Di III RXD A071",
+    "display": "Tamron 28-200mm F2.8-5.6"
+  },
+  {
+    "raw": "Tamron 17-70mm F/2.8 Di III-A VC RXD B070",
+    "display": "Tamron 17-70mm F2.8"
+  },
+  {
+    "raw": "MEKE FE 35mm F1.8 STM PRO",
+    "display": "Meike 35mm F1.8"
+  },
+  {
+    "raw": "Meike 50mm F1.8 AF STM",
+    "display": "Meike 50mm F1.8"
+  },
+  {
+    "raw": "Meike 85mm F1.8 AF Full Frame",
+    "display": "Meike 85mm F1.8"
+  },
+  {
+    "raw": "Meike 24mm F1.4 FF STM",
+    "display": "Meike 24mm F1.4"
+  },
+  {
+    "raw": "VILTROX AF 23mm F1.4 STM",
+    "display": "Viltrox 23mm F1.4"
+  },
+  {
+    "raw": "Viltrox AF 56mm F1.7 STM",
+    "display": "Viltrox 56mm F1.7"
+  },
+  {
+    "raw": "Viltrox 85mm F1.8 AF STM II",
+    "display": "Viltrox 85mm F1.8"
+  },
+  {
+    "raw": "Viltrox AF 20mm F2.8 FE",
+    "display": "Viltrox 20mm F2.8"
+  },
+  {
+    "raw": "SAMYANG AF 35mm F1.4 FE II",
+    "display": "Samyang 35mm F1.4"
+  },
+  {
+    "raw": "Rokinon AF 24mm F2.8 FE",
+    "display": "Rokinon 24mm F2.8"
+  },
+  {
+    "raw": "LEICA SUMMILUX-M 50 f/1.4 ASPH.",
+    "display": "Leica 50mm F1.4"
+  },
+  {
+    "raw": "Leica APO-SUMMICRON-SL 50 f/2 ASPH.",
+    "display": "Leica 50mm F2"
+  },
+  {
+    "raw": "Sony FE 14mm F1.8 GM",
+    "display": "Sony 14mm F1.8 GM"
+  },
+  {
+    "raw": "Sony FE 20mm F1.8 G",
+    "display": "Sony 20mm F1.8 G"
+  },
+  {
+    "raw": "Sony FE 90mm F2.8 Macro G OSS",
+    "display": "Sony 90mm F2.8 Macro G"
+  },
+  {
+    "raw": "Canon RF 35mm F1.4 L VCM",
+    "display": "Canon 35mm F1.4 L"
+  },
+  {
+    "raw": "Canon RF 85mm F2 MACRO IS STM",
+    "display": "Canon 85mm F2"
+  },
+  {
+    "raw": "Canon EF 16-35mm f/2.8L III USM",
+    "display": "Canon 16-35mm F2.8 L"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 50mm f/1.2 S",
+    "display": "Nikon 50mm F1.2 S"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 14-30mm f/4 S",
+    "display": "Nikon 14-30mm F4 S"
+  },
+  {
+    "raw": "Fujifilm XF 16mm F1.4 R WR",
+    "display": "Fujifilm 16mm F1.4"
+  },
+  {
+    "raw": "Fujifilm XF 70-300mm F4-5.6 R LM OIS WR",
+    "display": "Fujifilm 70-300mm F4-5.6 LM"
+  },
+  {
+    "raw": "Sigma 45mm F2.8 DG DN | Contemporary 018",
+    "display": "Sigma 45mm F2.8"
+  },
+  {
+    "raw": "Tamron 70-180mm F/2.8 Di III VXD A056",
+    "display": "Tamron 70-180mm F2.8"
+  },
+  {
+    "raw": "Sony FE 100-400mm F4.5-5.6 GM OSS",
+    "display": "Sony 100-400mm F4.5-5.6 GM"
+  },
+  {
+    "raw": "Canon RF 28-70mm F2 L USM",
+    "display": "Canon 28-70mm F2 L"
+  },
+  {
+    "raw": "Nikon NIKKOR Z 70-200mm f/2.8 VR S",
+    "display": "Nikon 70-200mm F2.8 S"
+  },
+  {
+    "raw": "Sigma 16mm F1.4 DC DN | Contemporary 017",
+    "display": "Sigma 16mm F1.4"
+  },
+  {
+    "raw": "Tamron 35-150mm F/2-2.8 Di III VXD A058",
+    "display": "Tamron 35-150mm F2-2.8"
+  },
+  {
+    "raw": "Viltrox AF 75mm F1.2 Pro",
+    "display": "Viltrox 75mm F1.2"
+  }
+]

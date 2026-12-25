@@ -10,8 +10,8 @@ export const UI_FONT_SCALES: Record<UiFontScale, number> = {
 };
 
 export const THEME_BACKGROUNDS: Record<"light" | "dark", string> = {
-  light: "#F4F2EE",
-  dark: "#111214",
+  light: "#FAFAF9",
+  dark: "#1C1917",
 };
 
 export function resolveTheme(mode: ThemeMode, systemPrefersDark: boolean): "light" | "dark" {

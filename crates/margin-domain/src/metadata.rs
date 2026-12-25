@@ -11,6 +11,9 @@ pub struct PhotoMetadata {
     pub model: Option<String>,
     #[serde(default)]
     pub lens: Option<String>,
+    /// User's fixed display name for this lens (affects `{lens}` only, never `{lensRaw}`).
+    #[serde(default)]
+    pub lens_override: Option<String>,
     #[serde(default)]
     pub focal_length: Option<f64>,
     #[serde(default)]

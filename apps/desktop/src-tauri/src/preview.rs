@@ -1,31 +1,76 @@
 //! Dedicated preview render thread: latest-wins scheduling, decoded photo LRU,
 //! and binary frame packet assembly.
 
-use crate::state::{GpuInfoDto, GpuReady};
+use crate::state::{FontManager, GpuInfoDto, GpuReady};
 use crate::AppState;
 use margin_domain::{solve_scene, SceneRequest, SolvedLayout};
-use margin_media::{decode_file, lanczos_resize, PhotoInfo};
+use margin_media::{decode_jpeg_proxy, PhotoInfo};
 use margin_render::{
-    encode_preview_jpeg, fit_preview_size, FontCatalog, RenderInput, SceneRenderer, SourceBitmap,
-    TextRenderInfo,
+    encode::encode_export_with_quality, fit_preview_size, ExportFormat, RenderInput, SceneRenderer, SourceBitmap, TextRenderInfo,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 
 const PREVIEW_EDGE_CAP: u32 = 2560;
 const PROXY_LONG_EDGE: u32 = 2048;
-const CACHE_CAPACITY: usize = 2;
+const PROXY_CACHE_BUDGET_BYTES: usize = 512 * 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct PreviewRequest {
     pub revision: u64,
     pub photo_path: String,
     pub scene: SceneRequest,
     pub max_width: u32,
     pub max_height: u32,
+    pub neighbor_paths: Vec<String>,
+    pub template_key: Option<String>,
+    pub has_inline_template: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPreviewRequest {
+    revision: u64,
+    photo_path: String,
+    scene: serde_json::Value,
+    max_width: u32,
+    max_height: u32,
+    #[serde(default)]
+    neighbor_paths: Vec<String>,
+    #[serde(default)]
+    template_key: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for PreviewRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = RawPreviewRequest::deserialize(deserializer)?;
+        let mut scene_val = raw.scene;
+        let has_inline = scene_val.get("template").map(|t| !t.is_null()).unwrap_or(false);
+        if !has_inline {
+            let placeholder = margin_domain::builtin_template("blur-frame")
+                .ok_or_else(|| serde::de::Error::custom("内置预览模板缺失"))?;
+            let tpl_val = serde_json::to_value(placeholder).map_err(serde::de::Error::custom)?;
+            if let Some(obj) = scene_val.as_object_mut() {
+                obj.insert("template".to_string(), tpl_val);
+            }
+        }
+        let scene: SceneRequest = serde_json::from_value(scene_val).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            revision: raw.revision,
+            photo_path: raw.photo_path,
+            scene,
+            max_width: raw.max_width,
+            max_height: raw.max_height,
+            neighbor_paths: raw.neighbor_paths,
+            template_key: raw.template_key,
+            has_inline_template: has_inline,
+        })
+    }
 }
 
 pub struct PreviewJob {
@@ -59,90 +104,40 @@ pub struct PreviewHeader {
     pub backdrop_proxy: Option<[u32; 2]>,
 }
 
+#[derive(Clone)]
 struct CachedPhoto {
     info: PhotoInfo,
-    full: Arc<Vec<u8>>,
     proxy: Arc<Vec<u8>>,
     proxy_w: u32,
     proxy_h: u32,
     last_used: u64,
 }
 
-struct PhotoCache {
-    entries: Vec<(String, CachedPhoto)>,
+impl CachedPhoto {
+    fn byte_len(&self) -> usize {
+        self.proxy.len()
+    }
+}
+
+pub(crate) struct PhotoCache {
+    entries: Vec<(String, Arc<CachedPhoto>)>,
     tick: u64,
 }
 
+pub(crate) fn new_shared_cache() -> Arc<Mutex<PhotoCache>> {
+    Arc::new(Mutex::new(PhotoCache {
+        entries: Vec::new(),
+        tick: 0,
+    }))
+}
+
 impl PhotoCache {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            tick: 0,
-        }
+    fn total_bytes(&self) -> usize {
+        self.entries.iter().map(|(_, e)| e.byte_len()).sum()
     }
 
-    fn load(&mut self, path: &str) -> Result<Arc<CachedPhoto>, String> {
-        let disk_modified = std::fs::metadata(path)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        self.tick += 1;
-        if let Some(pos) = self.entries.iter().position(|(p, _)| p == path) {
-            let valid = self.entries[pos].1.info.modified_ms == disk_modified && disk_modified != 0;
-            if valid {
-                let tick = self.tick;
-                let (_, mut entry) = self.entries.remove(pos);
-                entry.last_used = tick;
-                let cloned = Arc::new(CachedPhoto {
-                    info: entry.info.clone(),
-                    full: entry.full.clone(),
-                    proxy: entry.proxy.clone(),
-                    proxy_w: entry.proxy_w,
-                    proxy_h: entry.proxy_h,
-                    last_used: entry.last_used,
-                });
-                self.entries.push((path.to_string(), entry));
-                return Ok(cloned);
-            }
-            self.entries.remove(pos);
-        }
-
-        let decoded = decode_file(path).map_err(|e| format!("读取照片失败：{e}"))?;
-        let w = decoded.info.width;
-        let h = decoded.info.height;
-        let full = Arc::new(decoded.pixels);
-        let long = w.max(h);
-        let (proxy, proxy_w, proxy_h) = if long > PROXY_LONG_EDGE {
-            let scale = PROXY_LONG_EDGE as f64 / long as f64;
-            let pw = ((w as f64 * scale).round() as u32).max(1);
-            let ph = ((h as f64 * scale).round() as u32).max(1);
-            let resized = lanczos_resize(&full, w, h, pw, ph)
-                .map_err(|e| format!("生成预览代理失败：{e}"))?;
-            (Arc::new(resized), pw, ph)
-        } else {
-            (full.clone(), w, h)
-        };
-        let tick = self.tick;
-        let cached = CachedPhoto {
-            info: decoded.info,
-            full,
-            proxy,
-            proxy_w,
-            proxy_h,
-            last_used: tick,
-        };
-        let returned = Arc::new(CachedPhoto {
-            info: cached.info.clone(),
-            full: cached.full.clone(),
-            proxy: cached.proxy.clone(),
-            proxy_w: cached.proxy_w,
-            proxy_h: cached.proxy_h,
-            last_used: cached.last_used,
-        });
-        self.entries.push((path.to_string(), cached));
-        while self.entries.len() > CACHE_CAPACITY {
+    fn evict_to_budget(&mut self) {
+        while self.total_bytes() > PROXY_CACHE_BUDGET_BYTES && !self.entries.is_empty() {
             if let Some((idx, _)) = self
                 .entries
                 .iter()
@@ -154,7 +149,88 @@ impl PhotoCache {
                 break;
             }
         }
-        Ok(returned)
+    }
+
+    fn get_valid(&mut self, path: &str, disk_modified: u64) -> Option<Arc<CachedPhoto>> {
+        self.tick += 1;
+        if let Some(pos) = self.entries.iter().position(|(p, _)| p == path) {
+            let valid = self.entries[pos].1.info.modified_ms == disk_modified && disk_modified != 0;
+            if valid {
+                let tick = self.tick;
+                let (key, mut entry) = self.entries.remove(pos);
+                Arc::make_mut(&mut entry).last_used = tick;
+                let result = entry.clone();
+                self.entries.push((key, entry));
+                return Some(result);
+            }
+            self.entries.remove(pos);
+        }
+        None
+    }
+
+    fn insert(&mut self, path: &str, entry: Arc<CachedPhoto>) {
+        self.entries.retain(|(p, _)| p != path);
+        self.entries.push((path.to_string(), entry));
+        self.evict_to_budget();
+    }
+}
+
+fn load_shared(cache: &Arc<Mutex<PhotoCache>>, path: &str) -> Result<Arc<CachedPhoto>, String> {
+    let disk_modified = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if let Ok(mut c) = cache.lock() {
+        if let Some(found) = c.get_valid(path, disk_modified) {
+            return Ok(found);
+        }
+    }
+
+    // Slow decode/resize runs outside the cache lock so prefetch never blocks rendering.
+    let (info, proxy_vec, pw, ph) =
+        decode_jpeg_proxy(path, PROXY_LONG_EDGE).map_err(|e| format!("读取照片失败：{e}"))?;
+    let entry = Arc::new(CachedPhoto {
+        info,
+        proxy: Arc::new(proxy_vec),
+        proxy_w: pw,
+        proxy_h: ph,
+        last_used: 0,
+    });
+    let mut c = cache.lock().map_err(|_| "预览缓存锁异常".to_string())?;
+    if let Some(found) = c.get_valid(path, disk_modified) {
+        return Ok(found);
+    }
+    let tick = c.tick + 1;
+    c.tick = tick;
+    let entry = Arc::new(CachedPhoto {
+        info: entry.info.clone(),
+        proxy: entry.proxy.clone(),
+        proxy_w: entry.proxy_w,
+        proxy_h: entry.proxy_h,
+        last_used: tick,
+    });
+    c.insert(path, entry.clone());
+    Ok(entry)
+}
+
+pub fn prefetch_loop(
+    rx: std::sync::mpsc::Receiver<(u64, Vec<String>)>,
+    cache: Arc<Mutex<PhotoCache>>,
+    latest: Arc<AtomicU64>,
+) {
+    while let Ok(mut hint) = rx.recv() {
+        // Coalesce pending hints to the newest revision set.
+        while let Ok(next) = rx.try_recv() {
+            hint = next;
+        }
+        for path in hint.1 {
+            if latest.load(Ordering::SeqCst) != hint.0 {
+                break;
+            }
+            let _ = load_shared(&cache, &path);
+        }
     }
 }
 
@@ -171,11 +247,13 @@ fn gpu_info_dto(info: &margin_render::GpuInfo) -> GpuInfoDto {
 
 pub fn worker_loop(
     rx: std::sync::mpsc::Receiver<PreviewJob>,
-    fonts: Arc<OnceLock<Arc<FontCatalog>>>,
+    fonts: Arc<FontManager>,
     gpu_ready: Arc<(Mutex<GpuReady>, Condvar)>,
     latest: Arc<AtomicU64>,
+    cache: Arc<Mutex<PhotoCache>>,
+    prefetch_tx: std::sync::mpsc::SyncSender<(u64, Vec<String>)>,
 ) {
-    let catalog = fonts.get_or_init(|| Arc::new(margin_render::enumerate_system_fonts())).clone();
+    let (catalog, mut font_generation) = fonts.get_or_init_with_gen();
     let mut renderer = match SceneRenderer::new((*catalog).clone()) {
         Ok(r) => r,
         Err(e) => {
@@ -198,27 +276,62 @@ pub fn worker_loop(
     }
     tracing::info!("preview worker ready");
 
-    let mut cache = PhotoCache::new();
+    let mut template_cache: Vec<(String, margin_domain::Template)> = Vec::new();
     while let Ok(job) = rx.recv() {
         if job.revision < latest.load(Ordering::SeqCst) {
             let _ = job.respond.send(Ok(Vec::new()));
             continue;
         }
-        let result = render_one(&mut renderer, &mut cache, &job.request);
+        let (latest_catalog, generation) = fonts.get_or_init_with_gen();
+        if generation != font_generation {
+            renderer.set_catalog((*latest_catalog).clone());
+            font_generation = generation;
+            tracing::info!(generation, "preview renderer font catalog refreshed");
+        }
+        let mut req_for_job = job.request.clone();
+        let tpl_ok = if req_for_job.has_inline_template {
+            if let Some(key) = &req_for_job.template_key {
+                template_cache.retain(|(k, _)| k != key);
+                template_cache.insert(0, (key.clone(), req_for_job.scene.template.clone()));
+                template_cache.truncate(4);
+            }
+            true
+        } else if let Some(key) = &req_for_job.template_key {
+            if let Some((_, tpl)) = template_cache.iter().find(|(k, _)| k == key) {
+                req_for_job.scene.template = tpl.clone();
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if !tpl_ok {
+            let _ = job.respond.send(Err("预览模板缓存未命中".into()));
+            continue;
+        }
+        let result = render_one(&mut renderer, &cache, &req_for_job);
         let _ = job.respond.send(result);
+        if !job.request.neighbor_paths.is_empty() {
+            let _ = prefetch_tx.try_send((job.revision, job.request.neighbor_paths.clone()));
+        }
     }
     tracing::info!("preview worker stopped");
 }
 
 fn render_one(
     renderer: &mut SceneRenderer,
-    cache: &mut PhotoCache,
+    cache: &Arc<Mutex<PhotoCache>>,
     req: &PreviewRequest,
 ) -> Result<Vec<u8>, String> {
     let total_start = std::time::Instant::now();
-    let photo = cache.load(&req.photo_path)?;
+    let photo = load_shared(cache, &req.photo_path)?;
     let mut scene = req.scene.clone();
     scene.preview = true;
+    scene.source = margin_domain::SourceSize {
+        width: photo.info.width,
+        height: photo.info.height,
+    };
     // Preview never applies GPU-canvas shrink; natural geometry is shown and
     // the rendered target is scaled to fit the viewport.
     scene.max_dimension = Some(200_000);
@@ -248,7 +361,8 @@ fn render_one(
         })
         .map_err(|e| format!("预览渲染失败：{e}"))?;
     let enc_start = std::time::Instant::now();
-    let jpeg = encode_preview_jpeg(&out.rgba, out.width, out.height, 90)
+    // B7 benchmark: PNG lossless encode is faster than JPEG q90 and avoids text ringing.
+    let encoded_img = encode_export_with_quality(&out.rgba, out.width, out.height, ExportFormat::Png, 100)
         .map_err(|e| format!("预览编码失败：{e}"))?;
     let encode_ms = enc_start.elapsed().as_secs_f64() * 1000.0;
     let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
@@ -277,10 +391,10 @@ fn render_one(
         backdrop_proxy: out.backdrop_proxy.map(|(w, h)| [w, h]),
     };
     let header_json = serde_json::to_vec(&header).map_err(|e| format!("预览头序列化失败：{e}"))?;
-    let mut packet = Vec::with_capacity(4 + header_json.len() + jpeg.len());
+    let mut packet = Vec::with_capacity(4 + header_json.len() + encoded_img.len());
     packet.extend_from_slice(&(header_json.len() as u32).to_le_bytes());
     packet.extend_from_slice(&header_json);
-    packet.extend_from_slice(&jpeg);
+    packet.extend_from_slice(&encoded_img);
     Ok(packet)
 }
 
@@ -310,3 +424,33 @@ pub async fn request_preview(
 
 #[allow(dead_code)]
 fn _keep(_: &Path) {}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_request_accepts_omitted_and_inline_template() {
+        let tpl = margin_domain::builtin_template("cinema-black").unwrap();
+        let scene = SceneRequest {
+            template: tpl.clone(), params: Default::default(), text: Default::default(), author: String::new(),
+            metadata: Default::default(), source: margin_domain::SourceSize { width: 4000, height: 3000 },
+            composition: Default::default(), preview: true, max_dimension: None,
+        };
+        let mut val = serde_json::to_value(&scene).unwrap();
+        val.as_object_mut().unwrap().remove("template");
+        let omitted: PreviewRequest = serde_json::from_value(serde_json::json!({
+            "revision": 1, "photoPath": "C:/a.jpg", "scene": val, "maxWidth": 1000, "maxHeight": 800, "templateKey": "tk"
+        })).unwrap();
+        assert!(!omitted.has_inline_template);
+        assert_eq!(omitted.template_key.as_deref(), Some("tk"));
+
+        let inline: PreviewRequest = serde_json::from_value(serde_json::json!({
+            "revision": 2, "photoPath": "C:/a.jpg", "scene": scene, "maxWidth": 1000, "maxHeight": 800
+        })).unwrap();
+        assert!(inline.has_inline_template);
+        assert_eq!(inline.scene.template.id, "cinema-black");
+        assert!(inline.neighbor_paths.is_empty());
+    }
+}

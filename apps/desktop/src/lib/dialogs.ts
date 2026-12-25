@@ -10,7 +10,7 @@ export async function pickPhotos(): Promise<string[]> {
   const result = await open({
     multiple: true,
     title: "添加照片",
-    filters: [{ name: "图片 (JPG / PNG)", extensions: ["jpg", "jpeg", "png"] }],
+    filters: [{ name: "照片 (JPG / PNG / WebP / TIFF / HEIC)", extensions: ["jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif"] }],
   });
   if (!result) return [];
   return Array.isArray(result) ? result : [result];

@@ -45,7 +45,7 @@ function photo(path: string, name: string): PhotoInfo {
   };
 }
 
-describe("settings v2 migration", () => {
+describe("settings v3 migration", () => {
   it("fills new defaults while keeping every v1 field", () => {
     const migrated = normalizeSettings({
       version: 1,
@@ -60,13 +60,15 @@ describe("settings v2 migration", () => {
       cameraAliases: { sony: "Sony a7RIII" },
     });
     expect(migrated).toMatchObject({
-      version: 2,
+      version: 3,
+      exportSizeMode: "original",
+      jpegQuality: 95,
+      namingMode: "template",
       author: "Kizuki",
       lastTemplateId: "cinema-black",
       recentFontIds: ["InkFree"],
       favoriteFontIds: ["SegoeUI"],
       exportDir: "D:\\Exports",
-      exportFormat: "png",
       preserveCamera: true,
       preserveCopyright: true,
       cameraAliases: { sony: "Sony a7RIII" },

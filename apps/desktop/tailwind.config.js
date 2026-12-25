@@ -54,22 +54,23 @@ export default {
         }
       },
       fontSize: {
-        "ui-micro": ["calc(10px * var(--ui-font-scale, 1))", { lineHeight: "1.35" }],
-        "ui-caption": ["calc(10.5px * var(--ui-font-scale, 1))", { lineHeight: "1.45" }],
-        "ui-small": ["calc(11.5px * var(--ui-font-scale, 1))", { lineHeight: "1.45" }],
-        "ui-body": ["calc(12.5px * var(--ui-font-scale, 1))", { lineHeight: "1.5" }],
-        "ui-label": ["calc(13.5px * var(--ui-font-scale, 1))", { lineHeight: "1.4" }],
-        "ui-title": ["calc(15px * var(--ui-font-scale, 1))", { lineHeight: "1.35" }],
-        "ui-splash": ["calc(24px * var(--ui-font-scale, 1))", { lineHeight: "1.2" }],
-        "ui-display": ["calc(28px * var(--ui-font-scale, 1))", { lineHeight: "1.2" }]
+        "ui-micro": ["calc(11px * var(--ui-font-scale, 1))", { lineHeight: "1.4", letterSpacing: "0.04em" }],
+        "ui-caption": ["calc(12px * var(--ui-font-scale, 1))", { lineHeight: "1.5" }],
+        "ui-small": ["calc(13px * var(--ui-font-scale, 1))", { lineHeight: "1.55" }],
+        "ui-body": ["calc(14px * var(--ui-font-scale, 1))", { lineHeight: "1.65" }],
+        "ui-label": ["calc(15px * var(--ui-font-scale, 1))", { lineHeight: "1.45" }],
+        "ui-title": ["calc(18px * var(--ui-font-scale, 1))", { lineHeight: "1.35" }],
+        "ui-splash": ["calc(32px * var(--ui-font-scale, 1))", { lineHeight: "1.2" }],
+        "ui-display": ["calc(38px * var(--ui-font-scale, 1))", { lineHeight: "1.2", letterSpacing: "-0.02em" }]
       },
       fontFamily: {
-        sans: ["'Segoe UI Variable'", "'Segoe UI'", "'Microsoft YaHei UI'", "'Microsoft YaHei'", "sans-serif"],
-        mono: ["'Cascadia Code'", "'Cascadia Mono'", "Consolas", "monospace"]
+        sans: ["'Inter'", "-apple-system", "'Segoe UI'", "'Microsoft YaHei UI'", "'Microsoft YaHei'", "sans-serif"],
+        serif: ["'Libre Baskerville'", "Georgia", "'Times New Roman'", "'Songti SC'", "'SimSun'", "serif"],
+        mono: ["'Source Code Pro'", "'Fira Code'", "'Cascadia Code'", "Consolas", "monospace"]
       },
       boxShadow: {
-        panel: "var(--shadow-panel)",
-        float: "var(--shadow-float)"
+        panel: "none",
+        float: "none"
       },
       keyframes: {
         "fade-in": {

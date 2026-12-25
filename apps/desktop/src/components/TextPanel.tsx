@@ -9,6 +9,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { replaceCaptionSeparator } from "../lib/templates";
 import { useAppStore } from "../store/useAppStore";
 import type { TextLayerSpec } from "../types";
 import FontPicker, { isCurrentFontInstalled } from "./FontPicker";
@@ -23,6 +24,7 @@ const VARIABLE_CHIPS: { label: string; token: string }[] = [
   { label: "快门", token: "{shutter}" },
   { label: "ISO", token: "{iso}" },
   { label: "日期", token: "{date}" },
+  { label: "原镜头名", token: "{lensRaw}" },
   { label: "署名", token: "{author}" },
 ];
 
@@ -36,6 +38,11 @@ const VARIABLE_NAMES: Record<string, string> = {
   shutter: "快门",
   iso: "ISO",
   date: "日期",
+  dateDot: "点分日期",
+  dateCompact: "紧凑日期",
+  year: "年份",
+  time: "拍摄时间",
+  lensRaw: "原始镜头名",
   author: "署名",
 };
 
@@ -76,6 +83,7 @@ export default function TextPanel() {
   const setParamDirect = useAppStore((s) => s.setParamDirect);
   const useTemplateDefaultFont = useAppStore((s) => s.useTemplateDefaultFont);
   const refreshFonts = useAppStore((s) => s.refreshFonts);
+  const fontScanning = useAppStore((s) => s.fontScanning);
 
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -236,6 +244,34 @@ export default function TextPanel() {
               </button>
             ))}
           </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption text-content-muted">
+            <select
+              className="field w-auto px-2 py-1 text-ui-caption"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) insertToken(e.target.value);
+              }}
+              aria-label="插入日期时间格式"
+            >
+              <option value="" disabled>日期/时间格式…</option>
+              <option value="{dateDot}">2026.12.25（点分日期）</option>
+              <option value="{dateCompact}">20261225（紧凑日期）</option>
+              <option value="{year}">2026（年份）</option>
+              <option value="{time}">09:05（拍摄时间）</option>
+            </select>
+            <span className="ml-1">分隔符：</span>
+            {["×", "|", "·", "—"].map((sep) => (
+              <button
+                key={sep}
+                type="button"
+                className="border border-line bg-surface-app px-2.5 py-1 font-mono text-ui-caption text-content-secondary hover:bg-surface-panel"
+                onClick={() => commitTextContent(replaceCaptionSeparator(textContent, sep))}
+                title={`把首个分隔符替换为 ${sep}`}
+              >
+                {sep}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="rounded-xl border border-line/60 bg-surface-app/60 px-3 py-2.5">
@@ -302,8 +338,13 @@ export default function TextPanel() {
               <button type="button" className="btn-secondary min-h-[28px] px-2.5 text-ui-caption" onClick={() => setFontPickerOpen(true)}>
                 选择替代字体
               </button>
-              <button type="button" className="btn-secondary min-h-[28px] px-2.5 text-ui-caption" onClick={() => void refreshFonts()}>
-                重新扫描字体
+              <button
+                type="button"
+                className="btn-secondary min-h-[28px] px-2.5 text-ui-caption"
+                disabled={fontScanning}
+                onClick={() => void refreshFonts()}
+              >
+                {fontScanning ? "正在扫描并热加载…" : "重新扫描字体"}
               </button>
             </div>
           </div>

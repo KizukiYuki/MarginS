@@ -11,6 +11,7 @@
 use crate::text::RasterizedText;
 use margin_domain::{parse_color, Composition, ResolvedLayer, SolvedLayout};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -205,6 +206,34 @@ fn quad_vertices_pixels(
     ]
 }
 
+fn quad_vertices_uv_corners(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    target_w: f32,
+    target_h: f32,
+    uv_corners: [[f32; 2]; 4],
+) -> [f32; 24] {
+    let x0 = x / target_w * 2.0 - 1.0;
+    let x1 = (x + w) / target_w * 2.0 - 1.0;
+    let y0 = 1.0 - y / target_h * 2.0;
+    let y1 = 1.0 - (y + h) / target_h * 2.0;
+    let uv = |i: usize| (uv_corners[i][0], uv_corners[i][1]);
+    let (u0, v0) = uv(0);
+    let (u1, v1) = uv(1);
+    let (u2, v2) = uv(2);
+    let (u3, v3) = uv(3);
+    [
+        x0, y0, u0, v0, // TL
+        x1, y0, u1, v1, // TR
+        x1, y1, u2, v2, // BR
+        x0, y0, u0, v0, // TL
+        x1, y1, u2, v2, // BR
+        x0, y1, u3, v3, // BL
+    ]
+}
+
 fn quad_fullscreen() -> [f32; 24] {
     [
         -1.0, 1.0, 0.0, 0.0, // TL
@@ -274,6 +303,60 @@ fn view_of(tex: &wgpu::Texture) -> wgpu::TextureView {
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+#[derive(Clone)]
+struct ProxyCtx {
+    view_a: wgpu::TextureView,
+    view_b: wgpu::TextureView,
+    view_c: wgpu::TextureView,
+    bg_a: wgpu::BindGroup,
+    bg_c: wgpu::BindGroup,
+    blur: Option<(wgpu::BindGroup, wgpu::Buffer, wgpu::BindGroup, wgpu::Buffer)>,
+    pw: u32,
+    ph: u32,
+    overscan: f64,
+    dim: f64,
+    dim_color: String,
+    _tex_a: wgpu::Texture,
+    _tex_b: wgpu::Texture,
+    _tex_c: wgpu::Texture,
+}
+
+struct SourceTexCache {
+    w: u32,
+    h: u32,
+    fp: u64,
+    tex: wgpu::Texture,
+    bg: wgpu::BindGroup,
+}
+
+struct ProxyPool {
+    ctx: ProxyCtx,
+    last_blur_fp: Option<u64>,
+    sigma_bits: u32,
+}
+
+fn sample_fingerprint(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    let mut mix = |v: u8| {
+        h ^= v as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    for &b in &bytes[..bytes.len().min(1024)] {
+        mix(b);
+    }
+    let step = (bytes.len() / 4096).max(1);
+    let mut i = 1024;
+    while i < bytes.len() {
+        mix(bytes[i]);
+        i += step;
+    }
+    for &b in &bytes[bytes.len().saturating_sub(1024)..] {
+        mix(b);
+    }
+    mix((bytes.len() & 0xff) as u8);
+    h
+}
+
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -285,6 +368,10 @@ pub struct GpuRenderer {
     blur_layout: wgpu::BindGroupLayout,
     solid_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    source_cache: RefCell<Option<SourceTexCache>>,
+    target_cache: RefCell<Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>>,
+    readback_cache: RefCell<Option<(u64, wgpu::Buffer)>>,
+    proxy_pool: RefCell<Option<ProxyPool>>,
 }
 
 impl GpuRenderer {
@@ -293,10 +380,11 @@ impl GpuRenderer {
             backends: wgpu::Backends::DX12,
             ..Default::default()
         });
+        let force_warp = std::env::var_os("MARGINS_GPU_WARP").map(|v| v == "1").unwrap_or(false);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: if force_warp { wgpu::PowerPreference::LowPower } else { wgpu::PowerPreference::HighPerformance },
             compatible_surface: None,
-            force_fallback_adapter: false,
+            force_fallback_adapter: force_warp,
         }))
         .or_else(|| {
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -461,6 +549,10 @@ impl GpuRenderer {
             blur_layout,
             solid_layout,
             sampler,
+            source_cache: RefCell::new(None),
+            target_cache: RefCell::new(None),
+            readback_cache: RefCell::new(None),
+            proxy_pool: RefCell::new(None),
         })
     }
 
@@ -584,157 +676,137 @@ impl GpuRenderer {
         let sy = tgt_h as f64 / layout.canvas.height.max(1) as f64;
         let (tgt_wf, tgt_hf) = (tgt_w as f32, tgt_h as f32);
 
-        // Source texture (full for export, proxy for preview).
-        let source_tex = create_texture(
-            &self.device,
-            source.width,
-            source.height,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            "margins-source",
-        );
-        upload_texture(&self.queue, &source_tex, source.width, source.height, source.pixels);
-        let source_view = view_of(&source_tex);
-        let source_bg = self.bind_texture(&source_view);
-
-        let target_tex = create_texture(
-            &self.device,
-            tgt_w,
-            tgt_h,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            "margins-target",
-        );
-        let target_view = view_of(&target_tex);
-
-        struct ProxyCtx {
-            view_a: wgpu::TextureView,
-            view_b: wgpu::TextureView,
-            view_c: wgpu::TextureView,
-            /// Samples proxy A (compose source, blur input).
-            bg_a: wgpu::BindGroup,
-            /// Samples proxy C (final blurred output for the target pass).
-            bg_c: wgpu::BindGroup,
-            /// `(H bind group, H uniform, V bind group, V uniform, _buffers)`
-            blur: Option<(wgpu::BindGroup, wgpu::Buffer, wgpu::BindGroup, wgpu::Buffer)>,
-            pw: u32,
-            ph: u32,
-            overscan: f64,
-            dim: f64,
-            dim_color: String,
-            _tex_a: wgpu::Texture,
-            _tex_b: wgpu::Texture,
-            _tex_c: wgpu::Texture,
-        }
-
-        let proxy_ctx: Option<ProxyCtx> = if let Some(layer) = layout.layers.iter().find_map(|l| match l {
-            ResolvedLayer::Backdrop {
-                radius,
-                overscan,
-                dim,
-                dim_color,
-                proxy_long_edge,
-                ..
-            } => Some((*radius, *overscan, *dim, dim_color.clone(), *proxy_long_edge)),
-            _ => None,
-        }) {
-            let (radius, overscan, dim, dim_color, proxy_long_edge) = layer;
-            let long = if preview {
-                proxy_long_edge.min(1024)
-            } else {
-                proxy_long_edge
+        // Source texture (full for export, proxy for preview): reuse when unchanged.
+        let source_fp = sample_fingerprint(source.pixels);
+        let (_source_tex, source_bg) = {
+            let mut guard = self.source_cache.borrow_mut();
+            let valid = guard.as_ref().map(|c| c.w == source.width && c.h == source.height && c.fp == source_fp).unwrap_or(false);
+            if !valid {
+                let tex = create_texture(
+                    &self.device,
+                    source.width,
+                    source.height,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    "margins-source",
+                );
+                upload_texture(&self.queue, &tex, source.width, source.height, source.pixels);
+                let view = view_of(&tex);
+                let bg = self.bind_texture(&view);
+                *guard = Some(SourceTexCache { w: source.width, h: source.height, fp: source_fp, tex, bg });
             }
-            .max(16);
-            let (pw, ph) = if tgt_w >= tgt_h {
-                (
-                    long,
-                    ((long as f64 * tgt_h as f64 / tgt_w as f64).round() as u32).max(1),
-                )
-            } else {
-                (
-                    ((long as f64 * tgt_w as f64 / tgt_h as f64).round() as u32).max(1),
-                    long,
-                )
-            };
-            let tex_a = create_texture(
-                &self.device,
-                pw,
-                ph,
-                wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::COPY_DST,
-                "margins-backdrop-a",
-            );
-            let tex_b = create_texture(
-                &self.device,
-                pw,
-                ph,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                "margins-backdrop-b",
-            );
-            let tex_c = create_texture(
-                &self.device,
-                pw,
-                ph,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                "margins-backdrop-c",
-            );
-            let view_a = view_of(&tex_a);
-            let view_b = view_of(&tex_b);
-            let view_c = view_of(&tex_c);
-            let bg_a = self.bind_texture(&view_a);
-            let bg_c = self.bind_texture(&view_c);
-            let sigma = (radius * (pw as f64 / layout.canvas.width.max(1) as f64)).max(0.0) as f32;
-            let blur = if sigma > 0.25 {
-                use wgpu::util::DeviceExt;
-                let texel = [1.0 / pw as f32, 1.0 / ph as f32];
-                let kradius = (sigma * 3.0).ceil().clamp(1.0, 400.0) as i32;
-                let h = BlurParams {
-                    dir: [1.0, 0.0],
-                    texel,
-                    sigma,
-                    radius: kradius,
-                    _pad: [0.0, 0.0],
-                };
-                let v = BlurParams {
-                    dir: [0.0, 1.0],
-                    texel,
-                    sigma,
-                    radius: kradius,
-                    _pad: [0.0, 0.0],
-                };
-                let h_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("margins-blur-h"),
-                    contents: bytemuck::bytes_of(&h),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let v_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("margins-blur-v"),
-                    contents: bytemuck::bytes_of(&v),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let h_bg = self.bind_blur(&view_a, &h_buf);
-                let v_bg = self.bind_blur(&view_b, &v_buf);
-                Some((h_bg, h_buf, v_bg, v_buf))
-            } else {
-                None
-            };
-            Some(ProxyCtx {
-                view_a,
-                view_b,
-                view_c,
-                bg_a,
-                bg_c,
-                blur,
-                pw,
-                ph,
-                overscan,
-                dim,
-                dim_color,
-                _tex_a: tex_a,
-                _tex_b: tex_b,
-                _tex_c: tex_c,
-            })
-        } else {
-            None
+            let c = guard.as_ref().unwrap();
+            (c.tex.clone(), c.bg.clone())
+        };
+
+        let (target_tex, target_view) = {
+            let mut guard = self.target_cache.borrow_mut();
+            let valid = guard.as_ref().map(|(w, h, _, _)| *w == tgt_w && *h == tgt_h).unwrap_or(false);
+            if !valid {
+                let tex = create_texture(
+                    &self.device,
+                    tgt_w,
+                    tgt_h,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    "margins-target",
+                );
+                let view = view_of(&tex);
+                *guard = Some((tgt_w, tgt_h, tex, view));
+            }
+            let (_, _, tex, view) = guard.as_ref().unwrap();
+            (tex.clone(), view.clone())
+        };
+
+        let (proxy_ctx, blur_cache_hit): (Option<ProxyCtx>, bool) = {
+            let backdrop = layout.layers.iter().find_map(|l| match l {
+                ResolvedLayer::Backdrop { radius, overscan, dim, dim_color, proxy_long_edge, .. } => {
+                    Some((*radius, *overscan, *dim, dim_color.clone(), *proxy_long_edge))
+                }
+                _ => None,
+            });
+            match backdrop {
+                None => {
+                    self.proxy_pool.borrow_mut().take();
+                    (None, false)
+                }
+                Some((radius, overscan, dim, dim_color, proxy_long_edge)) => {
+                    let long = if preview { proxy_long_edge.min(1024) } else { proxy_long_edge }.max(16);
+                    let (pw, ph) = if tgt_w >= tgt_h {
+                        (long, ((long as f64 * tgt_h as f64 / tgt_w as f64).round() as u32).max(1))
+                    } else {
+                        (((long as f64 * tgt_w as f64 / tgt_h as f64).round() as u32).max(1), long)
+                    };
+                    let sigma = (radius * (pw as f64 / layout.canvas.width.max(1) as f64)).max(0.0) as f32;
+                    let kradius = (sigma * 3.0).ceil().clamp(1.0, 400.0) as i32;
+                    let mut fp_hasher = source_fp;
+                    let mut mix64 = |v: u64| {
+                        fp_hasher ^= v.wrapping_mul(0x9E3779B97F4A7C15);
+                        fp_hasher = fp_hasher.rotate_left(27).wrapping_mul(0x3C6EF372FE95A5A5);
+                    };
+                    mix64(pw as u64);
+                    mix64(ph as u64);
+                    mix64(sigma.to_bits() as u64);
+                    mix64(overscan.to_bits());
+                    mix64(u32::from_be_bytes(bg_rgba) as u64);
+                    let want_blur_fp = fp_hasher;
+
+                    let mut pool_guard = self.proxy_pool.borrow_mut();
+                    let need_new = pool_guard.as_ref().map(|p| p.ctx.pw != pw || p.ctx.ph != ph).unwrap_or(true);
+                    if need_new {
+                        let tex_a = create_texture(&self.device, pw, ph, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST, "margins-backdrop-a");
+                        let tex_b = create_texture(&self.device, pw, ph, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, "margins-backdrop-b");
+                        let tex_c = create_texture(&self.device, pw, ph, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, "margins-backdrop-c");
+                        let view_a = view_of(&tex_a);
+                        let view_b = view_of(&tex_b);
+                        let view_c = view_of(&tex_c);
+                        let bg_a = self.bind_texture(&view_a);
+                        let bg_c = self.bind_texture(&view_c);
+                        *pool_guard = Some(ProxyPool {
+                            ctx: ProxyCtx { view_a, view_b, view_c, bg_a, bg_c, blur: None, pw, ph, overscan, dim, dim_color: dim_color.clone(), _tex_a: tex_a, _tex_b: tex_b, _tex_c: tex_c },
+                            last_blur_fp: None,
+                            sigma_bits: sigma.to_bits(),
+                        });
+                    }
+                    let pool = pool_guard.as_mut().unwrap();
+                    pool.ctx.overscan = overscan;
+                    pool.ctx.dim = dim;
+                    pool.ctx.dim_color = dim_color.clone();
+
+                    if sigma > 0.25 {
+                        use wgpu::util::DeviceExt;
+                        if pool.ctx.blur.is_none() {
+                            let texel = [1.0 / pw as f32, 1.0 / ph as f32];
+                            let h_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("margins-blur-h"), contents: bytemuck::bytes_of(&BlurParams { dir: [1.0, 0.0], texel, sigma, radius: kradius, _pad: [0.0, 0.0] }), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                            });
+                            let v_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("margins-blur-v"), contents: bytemuck::bytes_of(&BlurParams { dir: [0.0, 1.0], texel, sigma, radius: kradius, _pad: [0.0, 0.0] }), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                            });
+                            let h_bg = self.bind_blur(&pool.ctx.view_a, &h_buf);
+                            let v_bg = self.bind_blur(&pool.ctx.view_b, &v_buf);
+                            pool.ctx.blur = Some((h_bg, h_buf, v_bg, v_buf));
+                            pool.sigma_bits = sigma.to_bits();
+                        } else if pool.sigma_bits != sigma.to_bits() {
+                            let texel = [1.0 / pw as f32, 1.0 / ph as f32];
+                            let h = BlurParams { dir: [1.0, 0.0], texel, sigma, radius: kradius, _pad: [0.0, 0.0] };
+                            let v = BlurParams { dir: [0.0, 1.0], texel, sigma, radius: kradius, _pad: [0.0, 0.0] };
+                            if let Some((_, h_buf, _, v_buf)) = &pool.ctx.blur {
+                                self.queue.write_buffer(h_buf, 0, bytemuck::bytes_of(&h));
+                                self.queue.write_buffer(v_buf, 0, bytemuck::bytes_of(&v));
+                            }
+                            pool.sigma_bits = sigma.to_bits();
+                        }
+                    } else {
+                        pool.ctx.blur = None;
+                        pool.sigma_bits = 0;
+                    }
+
+                    let hit = pool.last_blur_fp == Some(want_blur_fp);
+                    if !hit {
+                        pool.last_blur_fp = Some(want_blur_fp);
+                    }
+                    (Some(pool.ctx.clone()), hit)
+                }
+            }
         };
 
         let mut encoder = self
@@ -743,8 +815,8 @@ impl GpuRenderer {
                 label: Some("margins-encoder"),
             });
 
-        // Backdrop passes: compose → blur H → blur V.
-        if let Some(px) = &proxy_ctx {
+        // Backdrop passes: compose → blur H → blur V (skipped on exact input fingerprint hit).
+        if let Some(px) = proxy_ctx.as_ref().filter(|_| !blur_cache_hit) {
             let full_verts = quad_fullscreen();
             let full_vb = self.vertex_buffer(&full_verts);
             let compose_verts = quad_vertices_pixels(
@@ -765,6 +837,7 @@ impl GpuRenderer {
                     zoom: px.overscan.clamp(1.0, 2.0),
                     center_x: 0.5,
                     center_y: 0.5,
+                    ..Default::default()
                 },
             );
             let compose_verts = {
@@ -911,27 +984,36 @@ impl GpuRenderer {
         // Pre-create per-layer vertex buffers so they outlive the render pass.
         let mut photo_vbs: Vec<wgpu::Buffer> = Vec::new();
         for layer in &layout.layers {
-            if let ResolvedLayer::Photo { frame, fit, cover, .. } = layer {
+            if let ResolvedLayer::Photo { frame, cover, .. } = layer {
                 let x = (frame.x * sx) as f32;
                 let y = (frame.y * sy) as f32;
                 let w = (frame.w * sx) as f32;
                 let h = (frame.h * sy) as f32;
-                let uv = if fit == "cover" && cover_bitmap.is_none() {
+                if cover_bitmap.is_none() {
                     if let Some(cov) = cover {
-                        [
+                        if let Some(quad) = cov.quad_src {
+                            let uv_corners = quad.map(|p| {
+                                [((p[0] / sw as f64).clamp(0.0, 1.0)) as f32, ((p[1] / sh as f64).clamp(0.0, 1.0)) as f32]
+                            });
+                            photo_vbs.push(self.vertex_buffer(&quad_vertices_uv_corners(
+                                x, y, w, h, tgt_wf, tgt_hf, uv_corners,
+                            )));
+                            continue;
+                        }
+                        let uv = [
                             (cov.src_x / sw as f64) as f32,
                             (cov.src_y / sh as f64) as f32,
                             ((cov.src_x + cov.src_w) / sw as f64) as f32,
                             ((cov.src_y + cov.src_h) / sh as f64) as f32,
-                        ]
-                    } else {
-                        [0.0, 0.0, 1.0, 1.0]
+                        ];
+                        photo_vbs.push(self.vertex_buffer(&quad_vertices_pixels(
+                            x, y, w, h, tgt_wf, tgt_hf, uv,
+                        )));
+                        continue;
                     }
-                } else {
-                    [0.0, 0.0, 1.0, 1.0]
-                };
+                }
                 photo_vbs.push(self.vertex_buffer(&quad_vertices_pixels(
-                    x, y, w, h, tgt_wf, tgt_hf, uv,
+                    x, y, w, h, tgt_wf, tgt_hf, [0.0, 0.0, 1.0, 1.0],
                 )));
             }
         }
@@ -974,15 +1056,11 @@ impl GpuRenderer {
             }
             let mut photo_idx = 0usize;
             for layer in &layout.layers {
-                if let ResolvedLayer::Photo { fit, .. } = layer {
+                if let ResolvedLayer::Photo { .. } = layer {
                     let vb = &photo_vbs[photo_idx];
                     photo_idx += 1;
-                    let bg = if fit == "cover" {
-                        if let Some((_tex, bg)) = &cover_upload {
-                            bg
-                        } else {
-                            &source_bg
-                        }
+                    let bg = if let Some((_tex, bg)) = &cover_upload {
+                        bg
                     } else {
                         &source_bg
                     };
@@ -999,12 +1077,20 @@ impl GpuRenderer {
         let unpadded = tgt_w as usize * 4;
         let padded = align_up(unpadded, 256);
         let buffer_size = (padded as u64) * tgt_h as u64;
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("margins-readback"),
-            size: buffer_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback = {
+            let mut guard = self.readback_cache.borrow_mut();
+            let valid = guard.as_ref().map(|(sz, _)| *sz == buffer_size).unwrap_or(false);
+            if !valid {
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("margins-readback"),
+                    size: buffer_size,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                *guard = Some((buffer_size, buf));
+            }
+            guard.as_ref().unwrap().1.clone()
+        };
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &target_tex,

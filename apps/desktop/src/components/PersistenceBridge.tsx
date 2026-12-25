@@ -22,9 +22,17 @@ export default function PersistenceBridge() {
   const favoriteFontIds = useAppStore((s) => s.favoriteFontIds);
   const exportDir = useAppStore((s) => s.exportDir);
   const exportFormat = useAppStore((s) => s.exportFormat);
+  const exportSizeMode = useAppStore((s) => s.exportSizeMode);
+  const exportPresetId = useAppStore((s) => s.exportPresetId);
+  const customMaxDimension = useAppStore((s) => s.customMaxDimension);
+  const targetSizeMb = useAppStore((s) => s.targetSizeMb);
+  const jpegQuality = useAppStore((s) => s.jpegQuality);
+  const namingMode = useAppStore((s) => s.namingMode);
+  const namingTemplate = useAppStore((s) => s.namingTemplate);
   const preserveCamera = useAppStore((s) => s.preserveCamera);
   const preserveCopyright = useAppStore((s) => s.preserveCopyright);
   const cameraAliases = useAppStore((s) => s.cameraAliases);
+  const lensAliases = useAppStore((s) => s.lensAliases);
   const confirmOnClose = useAppStore((s) => s.confirmOnClose);
   const restorePhotosOnLaunch = useAppStore((s) => s.restorePhotosOnLaunch);
   const themeMode = useAppStore((s) => s.themeMode);
@@ -71,9 +79,17 @@ export default function PersistenceBridge() {
     favoriteFontIds,
     exportDir,
     exportFormat,
+    exportSizeMode,
+    exportPresetId,
+    customMaxDimension,
+    targetSizeMb,
+    jpegQuality,
+    namingMode,
+    namingTemplate,
     preserveCamera,
     preserveCopyright,
     cameraAliases,
+    lensAliases,
     confirmOnClose,
     restorePhotosOnLaunch,
     themeMode,

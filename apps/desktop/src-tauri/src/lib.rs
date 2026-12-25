@@ -1,6 +1,7 @@
 //! MarginS desktop shell: Tauri 2 commands, preview worker, batch export and
 //! template/state persistence.
 
+mod clipboard;
 mod commands;
 mod export;
 mod import;
@@ -22,8 +23,29 @@ pub fn run() {
         .with_target(false)
         .try_init();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("margins-thumb", |ctx, request| {
+            let state = ctx.app_handle().state::<AppState>();
+            let file_name = request.uri().path().trim_start_matches('/');
+            let valid = !file_name.is_empty()
+                && file_name.len() == 36
+                && file_name.ends_with(".jpg")
+                && file_name[..32].chars().all(|c| c.is_ascii_hexdigit());
+            if !valid {
+                return tauri::http::Response::builder().status(400).body(Vec::new()).unwrap();
+            }
+            let file_path = state.paths.thumb_cache_dir.join(file_name);
+            match std::fs::read(file_path) {
+                Ok(bytes) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", "private, max-age=3600")
+                    .body(bytes)
+                    .unwrap(),
+                Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .setup(|app| {
             // Explicitly apply the embedded app icon to the main window so the
             // title bar / taskbar stay in sync with the EXE and installer icon.
@@ -45,12 +67,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_fonts,
+            commands::rescan_fonts,
             commands::get_app_info,
             commands::render_preview,
             commands::import_paths,
             commands::get_thumbnail,
             commands::get_photo_info,
             commands::forget_photo,
+            commands::copy_photo_to_clipboard,
+            commands::read_clipboard_image,
             commands::export_photos,
             commands::cancel_export,
             commands::list_templates,
@@ -65,6 +90,14 @@ pub fn run() {
             commands::open_folder,
             commands::reveal_file,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MarginS");
+        .build(tauri::generate_context!())
+        .expect("error while building MarginS");
+
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Ok(dir) = app_handle.path().app_data_dir() {
+                state::cleanup_temp_images(&dir.join("temp"));
+            }
+        }
+    });
 }
