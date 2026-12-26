@@ -18,7 +18,7 @@ vi.mock("./bridge", () => ({
   isTauriRuntime: () => false,
 }));
 
-import { buildSceneRequest, filterPhotosForScope, normalizeSession, normalizeSettings, useAppStore } from "../store/useAppStore";
+import { buildSceneRequest, buildSettingsPayload, filterPhotosForScope, normalizeSession, normalizeSettings, useAppStore } from "../store/useAppStore";
 import { computeMaxSideCropLoss, resolveExportScopePhotos } from "./workflow";
 
 function photo(path: string, w = 6000, h = 4000, hasExif = true): PhotoInfo {
@@ -73,7 +73,6 @@ describe("D5 multi-text & D8 per-photo overrides synthesis", () => {
       future: [],
       dragBefore: null,
       coalesceBase: null,
-      brandLogoEnabled: false,
       customLogoEnabled: false,
       customLogoInfo: null,
       compositions: {},
@@ -106,15 +105,15 @@ describe("D5 multi-text & D8 per-photo overrides synthesis", () => {
     expect(r.text.content).toBe("{camera} × {author}");
   });
 
-  it("brand logo and custom logo only included when enabled and asset present", () => {
-    useAppStore.setState({ brandLogoEnabled: true, brandLogoPosition: "topRight" });
+  it("custom logo only included when enabled and asset present", () => {
+    useAppStore.setState({ customLogoEnabled: true, customLogoPosition: "topRight" });
     const r = buildSceneRequest(useAppStore.getState(), useAppStore.getState().photos[0], true);
-    expect(r.brandLogo?.position).toBe("topRight");
     expect(r.customLogo).toBeUndefined();
 
-    useAppStore.setState({ customLogoEnabled: true, customLogoInfo: { width: 400, height: 100, aspect: 4 } });
+    useAppStore.setState({ customLogoInfo: { width: 400, height: 100, aspect: 4 } });
     const r2 = buildSceneRequest(useAppStore.getState(), useAppStore.getState().photos[0], true);
     expect(r2.customLogo?.aspect).toBe(4);
+    expect(r2.customLogo?.position).toBe("topRight");
   });
 
   it("handles camera alias per-photo override and restores cleanly", () => {
@@ -244,7 +243,7 @@ describe("v5 settings and v3 session migration compatibility", () => {
     expect(m.onboardingVersion).toBe(1);
     expect(m.onboardingDismissed).toBe(true);
     expect(m.shortcuts["crop.toggle"]).toBe("Q");
-    expect(m.brandLogoEnabled).toBe(false);
+    expect(m.customLogoEnabled).toBe(false);
     expect(m.exportDirStrategy).toBe("fixed");
   });
 
@@ -259,5 +258,91 @@ describe("v5 settings and v3 session migration compatibility", () => {
     expect(s?.photoOverrides).toEqual({});
     expect(s?.flaggedPaths).toEqual([]);
     expect(s?.compositions["C:/1.jpg"].angle).toBe(5);
+  });
+
+  it("ignores legacy brandLogo keys in settings and strips them on save", () => {
+    const m = normalizeSettings({
+      version: 3,
+      brandLogoEnabled: true,
+      brandLogoTint: "auto",
+      brandLogoSize: 0.08,
+      customLogoEnabled: true,
+      customLogoSize: 0.05,
+    });
+    expect("brandLogoEnabled" in m).toBe(false);
+    expect("brandLogoSize" in m).toBe(false);
+    expect(m.customLogoEnabled).toBe(true);
+    expect(m.customLogoSize).toBe(0.05);
+
+    useAppStore.setState({ ...m });
+    const payload = buildSettingsPayload(useAppStore.getState());
+    expect(JSON.stringify(payload)).not.toContain("brandLogo");
+  });
+
+  it("whitelist filters legacy logoStyle keys when applying or setting patches", () => {
+    const tpl = twoTextTemplate();
+    const legacyPreset = {
+      id: "legacy-preset",
+      name: "旧配方",
+      template: tpl,
+      params: {},
+      barsUnlinked: false,
+      text: {
+        content: "{camera}",
+        visible: true,
+        font: { family: "Ink Free", postscript: "InkFree", style: "Regular", fallback: [] },
+        fontCustomized: false,
+        color: "#FFFFFF",
+        colorCustomized: false,
+        opacity: 1,
+        autoFit: true,
+        letterSpacingEm: 0,
+      },
+      export: {
+        format: "jpeg",
+        quality: 95,
+        sizeMode: "original",
+        presetId: "xiaohongshu",
+        customMaxDimension: 2560,
+        targetSizeMb: 2,
+        namingMode: "template",
+        namingTemplate: "MarginS_{seq}",
+        preserveCamera: true,
+        preserveCopyright: false,
+        dirStrategy: "fixed",
+        subdirName: "framed",
+      },
+      logoStyle: { brandLogoEnabled: true, brandLogoSize: 0.1, customLogoEnabled: true, customLogoSize: 0.06 },
+    } as unknown as RecipePreset;
+
+    useAppStore.setState({
+      photos: [photo("C:/legacy.jpg")],
+      activePath: "C:/legacy.jpg",
+      template: tpl,
+      templateId: tpl.id,
+      presets: [legacyPreset],
+      customLogoInfo: { width: 400, height: 100, aspect: 4 },
+      customLogoEnabled: false,
+      past: [],
+      future: [],
+      dragBefore: null,
+      coalesceBase: null,
+    });
+
+    useAppStore.getState().applyRecipePreset("legacy-preset");
+    const s = useAppStore.getState();
+    expect("brandLogoEnabled" in s).toBe(false);
+    expect("brandLogoSize" in s).toBe(false);
+    expect(s.customLogoSize).toBe(0.06);
+    expect(s.customLogoEnabled).toBe(true);
+    const req = buildSceneRequest(s, s.photos[0], true) as unknown as Record<string, unknown>;
+    expect(req.brandLogo).toBeUndefined();
+    expect((req.customLogo as { sizeRatio: number }).sizeRatio).toBe(0.06);
+
+    useAppStore.getState().setLogoStyle({ brandLogoEnabled: true, customLogoOpacity: 5 } as never);
+    const afterPatch = useAppStore.getState();
+    expect("brandLogoEnabled" in afterPatch).toBe(false);
+    expect(afterPatch.customLogoOpacity).toBe(1);
+    expect(afterPatch.customLogoSize).toBe(0.06);
   });
 });

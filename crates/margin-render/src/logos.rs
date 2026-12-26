@@ -1,9 +1,6 @@
-//! Built-in brand logo bitmaps and RGBA image helpers shared by image layers.
+//! RGBA image bitmap helpers shared by image layers and custom watermarks.
 
 use crate::gpu::RenderError;
-use margin_domain::BRAND_LOGO_ASSETS;
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageBitmapData {
@@ -15,9 +12,16 @@ pub struct ImageBitmapData {
 impl ImageBitmapData {
     pub fn from_rgba(pixels: Vec<u8>, width: u32, height: u32) -> Result<Self, RenderError> {
         if width == 0 || height == 0 || pixels.len() != width as usize * height as usize * 4 {
-            return Err(RenderError::InvalidSource(pixels.len(), width as usize * height as usize * 4));
+            return Err(RenderError::InvalidSource(
+                pixels.len(),
+                width as usize * height as usize * 4,
+            ));
         }
-        Ok(Self { width, height, pixels })
+        Ok(Self {
+            width,
+            height,
+            pixels,
+        })
     }
 }
 
@@ -57,17 +61,4 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<ImageBitmapData, RenderError> {
         }
     }
     ImageBitmapData::from_rgba(out, w, h)
-}
-
-pub fn builtin_logo_bitmaps() -> &'static HashMap<String, Arc<ImageBitmapData>> {
-    static MAP: OnceLock<HashMap<String, Arc<ImageBitmapData>>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        let mut m = HashMap::new();
-        for asset in BRAND_LOGO_ASSETS {
-            if let Ok(bmp) = decode_png_rgba(asset.png) {
-                m.insert(asset.source.to_string(), Arc::new(bmp));
-            }
-        }
-        m
-    })
 }

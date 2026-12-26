@@ -1,7 +1,6 @@
 //! Pure domain layer: templates, safe expressions, canvas solving, variables
 //! and camera normalization. No window, GPU or filesystem dependencies.
 
-pub mod brand;
 pub mod camera;
 pub mod expr;
 pub mod lens;
@@ -14,20 +13,25 @@ pub use camera::{camera_display, normalize_camera};
 pub use lens::{lens_display, simplify_lens};
 pub use metadata::PhotoMetadata;
 pub use scene::{
-    cover_transform, cover_window_ratio, is_default_composition, normalize_angle_degrees, solve_scene,
-    BrandLogoRequest, CanvasSize, Composition, CoverTransform, CustomLogoRequest, FontRequest,
-    LayoutWarning, RectF, ResolvedLayer, ResolvedParam, SceneRequest, SolvedLayout, SolveError,
+    cover_transform, cover_window_ratio, is_default_composition, normalize_angle_degrees,
+    solve_scene, CanvasSize, Composition, CoverTransform, CustomLogoRequest, FontRequest,
+    LayoutWarning, RectF, ResolvedLayer, ResolvedParam, SceneRequest, SolveError, SolvedLayout,
     SourceSize, TextLayerOverride, TextOverrides,
 };
-pub use brand::{brand_asset_by_source, brand_logo_for_make, png_header_dimensions, BrandLogoAsset, BRAND_LOGO_ASSETS};
 pub use template::{
-    parse_color, AutoFitSpec, BackdropLayer, CanvasSpec, ExprValue, FontSpec, ImageLayer, LayerSpec,
-    MissingPolicy, OffsetExpr, ParamSpec, PhotoLayer, RectExpr, ShapeLayer, Template, TemplateError, TextLayer,
-    SCHEMA_V1, SCHEMA_V2,
+    parse_color, AutoFitSpec, BackdropLayer, CanvasSpec, ExprValue, FontSpec, ImageLayer,
+    LayerSpec, MissingPolicy, OffsetExpr, ParamSpec, PhotoLayer, RectExpr, ShapeLayer, Template,
+    TemplateError, TextLayer, SCHEMA_V1, SCHEMA_V2,
 };
 pub use variables::{resolve_text, variable_value, ResolvedText, SUPPORTED_VARIABLES};
 
-pub const BUILTIN_IDS: [&str; 5] = ["blur-frame", "white-paper", "cinema-black", "mat-card", "film-line"];
+pub const BUILTIN_IDS: [&str; 5] = [
+    "blur-frame",
+    "white-paper",
+    "cinema-black",
+    "mat-card",
+    "film-line",
+];
 
 const BLUR_FRAME_JSON: &str = include_str!("../../../templates/blur-frame/template.json");
 const WHITE_PAPER_JSON: &str = include_str!("../../../templates/white-paper/template.json");
@@ -47,7 +51,8 @@ pub fn builtin_templates() -> Vec<Template> {
     ]
     .into_iter()
     .map(|(id, src)| {
-        Template::from_json_str(src).unwrap_or_else(|e| panic!("invalid built-in template {id}: {e}"))
+        Template::from_json_str(src)
+            .unwrap_or_else(|e| panic!("invalid built-in template {id}: {e}"))
     })
     .collect()
 }
@@ -80,12 +85,14 @@ mod tests {
             text: TextOverrides::default(),
             author: "©Kizuki".into(),
             metadata: PhotoMetadata::default(),
-            source: SourceSize { width: sw, height: sh },
+            source: SourceSize {
+                width: sw,
+                height: sh,
+            },
             composition: Composition::default(),
             preview: true,
             max_dimension: None,
             text_layers: Default::default(),
-            brand_logo: None,
             custom_logo: None,
         }
     }
@@ -133,7 +140,16 @@ mod tests {
             assert_eq!((l.canvas.width, l.canvas.height), (w, h), "{sw}x{sh}");
             let (x, y, fw, fh) = photo_frame(&l);
             assert_eq!((x, y, fw, fh), (side, top, sw, sh), "{sw}x{sh}");
-            assert_eq!(l.params.iter().find(|p| p.key == "bottomRatio").unwrap().pixel_value.unwrap().round() as u32, bottom);
+            assert_eq!(
+                l.params
+                    .iter()
+                    .find(|p| p.key == "bottomRatio")
+                    .unwrap()
+                    .pixel_value
+                    .unwrap()
+                    .round() as u32,
+                bottom
+            );
             assert!((text_size(&l) - size).abs() < 1e-6, "{sw}x{sh}");
         }
     }
@@ -151,7 +167,16 @@ mod tests {
             assert_eq!((l.canvas.width, l.canvas.height), (w, h), "{sw}x{sh}");
             let (x, y, fw, fh) = photo_frame(&l);
             assert_eq!((x, y, fw, fh), (side, top, sw, sh), "{sw}x{sh}");
-            assert_eq!(l.params.iter().find(|p| p.key == "bottomRatio").unwrap().pixel_value.unwrap().round() as u32, bottom);
+            assert_eq!(
+                l.params
+                    .iter()
+                    .find(|p| p.key == "bottomRatio")
+                    .unwrap()
+                    .pixel_value
+                    .unwrap()
+                    .round() as u32,
+                bottom
+            );
             assert!((text_size(&l) - size).abs() < 1e-6, "{sw}x{sh}");
             assert_eq!(l.background, "#FFFFFF");
         }
@@ -186,7 +211,14 @@ mod tests {
         };
         let l = solve_scene(&r).unwrap();
         assert_eq!((l.canvas.width, l.canvas.height), (7952, 4473));
-        let bar_top = l.params.iter().find(|p| p.key == "barRatio").unwrap().pixel_value.unwrap().round();
+        let bar_top = l
+            .params
+            .iter()
+            .find(|p| p.key == "barRatio")
+            .unwrap()
+            .pixel_value
+            .unwrap()
+            .round();
         assert_eq!(bar_top, 544.0);
         let caption = l
             .layers
@@ -204,7 +236,10 @@ mod tests {
             .unwrap();
         assert_eq!(caption.0, "Sony a7RIII    ×    ©Kizuki");
         assert!((caption.1 - 150.0).abs() < 1e-6);
-        assert_eq!((caption.2.x, caption.2.y, caption.2.w, caption.2.h), (0.0, 3929.0, 7952.0, 544.0));
+        assert_eq!(
+            (caption.2.x, caption.2.y, caption.2.w, caption.2.h),
+            (0.0, 3929.0, 7952.0, 544.0)
+        );
         assert!((caption.3 - 9.5).abs() < 1e-6);
     }
 
@@ -225,23 +260,41 @@ mod tests {
     #[test]
     fn cover_transform_respects_zoom_and_center() {
         let mut r = req("cinema-black", 6000, 4000);
-        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 0.5, ..Default::default() };
+        r.composition = Composition {
+            zoom: 1.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            ..Default::default()
+        };
         let l = solve_scene(&r).unwrap();
-        let cover = l.layers.iter().find_map(|x| match x {
-            ResolvedLayer::Photo { cover, .. } => *cover,
-            _ => None,
-        }).unwrap();
+        let cover = l
+            .layers
+            .iter()
+            .find_map(|x| match x {
+                ResolvedLayer::Photo { cover, .. } => *cover,
+                _ => None,
+            })
+            .unwrap();
         // 6000x2555 slot from 6000x4000: width limiting, crop_h = 2555.
         assert!((cover.src_w - 6000.0).abs() < 1e-6);
         assert!((cover.src_h - 2555.0).abs() < 0.1);
         assert!((cover.src_y - (4000.0 - cover.src_h) / 2.0).abs() < 0.1);
         // Shift to the bottom edge.
-        r.composition = Composition { zoom: 1.0, center_x: 0.5, center_y: 1.0, ..Default::default() };
+        r.composition = Composition {
+            zoom: 1.0,
+            center_x: 0.5,
+            center_y: 1.0,
+            ..Default::default()
+        };
         let l = solve_scene(&r).unwrap();
-        let cover = l.layers.iter().find_map(|x| match x {
-            ResolvedLayer::Photo { cover, .. } => *cover,
-            _ => None,
-        }).unwrap();
+        let cover = l
+            .layers
+            .iter()
+            .find_map(|x| match x {
+                ResolvedLayer::Photo { cover, .. } => *cover,
+                _ => None,
+            })
+            .unwrap();
         assert!((cover.src_y + cover.src_h - 4000.0).abs() < 0.1);
     }
 
@@ -250,7 +303,10 @@ mod tests {
         let mut r = req("white-paper", 600, 400);
         r.text.visible = false;
         let l = solve_scene(&r).unwrap();
-        assert!(!l.layers.iter().any(|x| matches!(x, ResolvedLayer::Text { .. })));
+        assert!(!l
+            .layers
+            .iter()
+            .any(|x| matches!(x, ResolvedLayer::Text { .. })));
         let mut r = req("white-paper", 600, 400);
         r.text.content = Some(String::new());
         let l = solve_scene(&r).unwrap();

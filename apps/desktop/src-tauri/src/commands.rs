@@ -117,7 +117,11 @@ pub async fn get_thumbnail(
     let entry = state
         .photo(&path)
         .ok_or_else(|| "照片不在当前会话中".to_string())?;
-    let cache_file = import::thumb_cache_file(&state.paths.thumb_cache_dir, &entry.info.path, entry.info.modified_ms);
+    let cache_file = import::thumb_cache_file(
+        &state.paths.thumb_cache_dir,
+        &entry.info.path,
+        entry.info.modified_ms,
+    );
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = match std::fs::read(&cache_file) {
             Ok(b) => Ok(b),
@@ -361,12 +365,16 @@ pub async fn reveal_file(file: String) -> Result<(), String> {
     .map_err(|e| format!("定位文件任务失败：{e}"))?
 }
 
-
 #[tauri::command]
-pub async fn set_custom_logo(app: AppHandle, path: String) -> Result<crate::image_assets::CustomLogoInfo, String> {
+pub async fn set_custom_logo(
+    app: AppHandle,
+    path: String,
+) -> Result<crate::image_assets::CustomLogoInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        state.image_assets.import_custom_logo(std::path::Path::new(&path))
+        state
+            .image_assets
+            .import_custom_logo(std::path::Path::new(&path))
     })
     .await
     .map_err(|e| format!("设置自定义水印任务失败：{e}"))?
@@ -382,7 +390,9 @@ pub async fn clear_custom_logo(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_custom_logo(app: AppHandle) -> Result<Option<crate::image_assets::CustomLogoInfo>, String> {
+pub async fn get_custom_logo(
+    app: AppHandle,
+) -> Result<Option<crate::image_assets::CustomLogoInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         Ok(app.state::<AppState>().image_assets.custom_logo_info())
     })

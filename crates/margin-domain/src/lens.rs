@@ -68,7 +68,8 @@ fn find_focal_token(text: &str) -> Option<String> {
     // Scan for `<digits>(-<digits>)?mm` allowing spaces around the hyphen.
     let tokens: Vec<&str> = text.split_whitespace().collect();
     for w in &tokens {
-        let clean = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '/');
+        let clean = w
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '/');
         if let Some(pos) = clean.to_ascii_lowercase().find("mm") {
             let head = &clean[..pos];
             if !head.is_empty()
@@ -109,15 +110,25 @@ fn find_aperture_token(text: &str) -> Option<String> {
         let is_f = bytes[i] == b'F';
         let next = bytes[i + 1];
         let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphabetic();
-        if is_f && prev_ok && (next.is_ascii_digit() || (next == b'/' && i + 2 < bytes.len() && bytes[i + 2].is_ascii_digit())) {
+        if is_f
+            && prev_ok
+            && (next.is_ascii_digit()
+                || (next == b'/' && i + 2 < bytes.len() && bytes[i + 2].is_ascii_digit()))
+        {
             let mut end = if next == b'/' { i + 2 } else { i + 1 };
             while end < bytes.len()
-                && (bytes[end].is_ascii_digit() || bytes[end] == b'.' || bytes[end] == b'-' || bytes[end] == b'/')
+                && (bytes[end].is_ascii_digit()
+                    || bytes[end] == b'.'
+                    || bytes[end] == b'-'
+                    || bytes[end] == b'/')
             {
                 end += 1;
             }
             let raw = &upper[i..end];
-            let cleaned = raw.trim_start_matches("F/").trim_start_matches('F').to_string();
+            let cleaned = raw
+                .trim_start_matches("F/")
+                .trim_start_matches('F')
+                .to_string();
             if cleaned.chars().any(|c| c.is_ascii_digit()) {
                 return Some(format!("F{cleaned}"));
             }
@@ -153,10 +164,18 @@ pub fn simplify_lens(raw: &str) -> String {
     if let (Some(focal), Some(aperture)) = (focal, aperture) {
         let upper = trimmed.to_ascii_uppercase();
         let suffix = if upper.contains(" ART") || upper.contains("| ART") {
-            if brand == "Sigma" { " Art" } else { "" }
+            if brand == "Sigma" {
+                " Art"
+            } else {
+                ""
+            }
         } else if brand == "Sony" && (upper.contains(" GM")) {
             " GM"
-        } else if brand == "Sony" && upper.split_whitespace().any(|w| w == "G" || w.starts_with("G ")) {
+        } else if brand == "Sony"
+            && upper
+                .split_whitespace()
+                .any(|w| w == "G" || w.starts_with("G "))
+        {
             " G"
         } else {
             ""
@@ -167,7 +186,12 @@ pub fn simplify_lens(raw: &str) -> String {
 }
 
 pub fn lens_display(meta: &crate::metadata::PhotoMetadata) -> Option<String> {
-    if let Some(custom) = meta.lens_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom) = meta
+        .lens_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return Some(custom.to_string());
     }
     meta.lens
@@ -184,20 +208,43 @@ mod tests {
     #[test]
     fn all_dictionary_entries_match_exactly() {
         let entries = dictionary();
-        assert!(entries.len() >= 80, "expected >=80 curated lens dictionary entries");
+        assert!(
+            entries.len() >= 80,
+            "expected >=80 curated lens dictionary entries"
+        );
         for e in entries {
-            assert_eq!(simplify_lens(&e.raw), e.display, "dictionary entry {}", e.raw);
+            assert_eq!(
+                simplify_lens(&e.raw),
+                e.display,
+                "dictionary entry {}",
+                e.raw
+            );
         }
     }
 
     #[test]
     fn rule_fallback_and_unknown_preservation() {
-        assert_eq!(simplify_lens("Sigma 85mm F1.4 DG DN | Art 016"), "Sigma 85mm F1.4 Art");
-        assert_eq!(simplify_lens("MEKE FE 50mm F1.8 STM PRO"), "Meike 50mm F1.8");
+        assert_eq!(
+            simplify_lens("Sigma 85mm F1.4 DG DN | Art 016"),
+            "Sigma 85mm F1.4 Art"
+        );
+        assert_eq!(
+            simplify_lens("MEKE FE 50mm F1.8 STM PRO"),
+            "Meike 50mm F1.8"
+        );
         assert_eq!(simplify_lens("SONY FE 24mm F1.4 GM"), "Sony 24mm F1.4 GM");
-        assert_eq!(simplify_lens("OLYMPUS M.ZUIKO DIGITAL 45mm 1:1.8"), "Olympus 45mm F1.8");
-        assert_eq!(simplify_lens("E 28-200mm F2.8-5.6 A071"), "E 28-200mm F2.8-5.6 A071");
-        assert_eq!(simplify_lens("未知镜头 ３５ｍｍ 全角"), "未知镜头 ３５ｍｍ 全角");
+        assert_eq!(
+            simplify_lens("OLYMPUS M.ZUIKO DIGITAL 45mm 1:1.8"),
+            "Olympus 45mm F1.8"
+        );
+        assert_eq!(
+            simplify_lens("E 28-200mm F2.8-5.6 A071"),
+            "E 28-200mm F2.8-5.6 A071"
+        );
+        assert_eq!(
+            simplify_lens("未知镜头 ３５ｍｍ 全角"),
+            "未知镜头 ３５ｍｍ 全角"
+        );
         assert_eq!(simplify_lens(""), "");
     }
 }

@@ -24,8 +24,8 @@ pub fn decode_heic_wic(path: Option<&Path>) -> Result<DecodedTuple, MediaError> 
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::GENERIC_READ;
     use windows::Win32::Graphics::Imaging::{
-        IWICBitmapSource, IWICImagingFactory, IWICPalette, CLSID_WICImagingFactory,
-        GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapSource,
+        IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
         WICColorContextProfile, WICDecodeMetadataCacheOnLoad,
     };
     use windows::Win32::System::Com::{
@@ -59,9 +59,19 @@ pub fn decode_heic_wic(path: Option<&Path>) -> Result<DecodedTuple, MediaError> 
             None::<&windows::core::IUnknown>,
             CLSCTX_INPROC_SERVER,
         )
-        .map_err(|e| MediaError::Decode(heif_extension_guidance(&format!("WIC 工厂创建失败 0x{:08X}", e.code().0 as u32))))?;
+        .map_err(|e| {
+            MediaError::Decode(heif_extension_guidance(&format!(
+                "WIC 工厂创建失败 0x{:08X}",
+                e.code().0 as u32
+            )))
+        })?;
 
-        let wide: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let decoder = factory
             .CreateDecoderFromFilename(
                 PCWSTR(wide.as_ptr()),
@@ -72,30 +82,51 @@ pub fn decode_heic_wic(path: Option<&Path>) -> Result<DecodedTuple, MediaError> 
             .map_err(|e| {
                 let code = e.code().0 as u32;
                 let hint = match code {
-                    0x88982F07 => "系统缺少对应 HEIF/HEIC 解码器（WINCODEC_ERR_UNSUPPORTED_FORMAT）",
+                    0x88982F07 => {
+                        "系统缺少对应 HEIF/HEIC 解码器（WINCODEC_ERR_UNSUPPORTED_FORMAT）"
+                    }
                     0x88982F50 => "系统找不到 HEIF 解码组件（WINCODEC_ERR_COMPONENTNOTFOUND）",
-                    _ => return MediaError::Decode(heif_extension_guidance(&format!("错误码 0x{code:08X}：{}", e.message()))),
+                    _ => {
+                        return MediaError::Decode(heif_extension_guidance(&format!(
+                            "错误码 0x{code:08X}：{}",
+                            e.message()
+                        )))
+                    }
                 };
-                MediaError::Decode(heif_extension_guidance(&format!("{hint}，错误码 0x{code:08X}")))
+                MediaError::Decode(heif_extension_guidance(&format!(
+                    "{hint}，错误码 0x{code:08X}"
+                )))
             })?;
 
         let frame = decoder.GetFrame(0).map_err(|e| {
-            MediaError::Decode(heif_extension_guidance(&format!("读取图像帧失败 0x{:08X}", e.code().0 as u32)))
+            MediaError::Decode(heif_extension_guidance(&format!(
+                "读取图像帧失败 0x{:08X}",
+                e.code().0 as u32
+            )))
         })?;
         let mut w = 0u32;
         let mut h = 0u32;
         frame.GetSize(&mut w, &mut h).map_err(|e| {
-            MediaError::Decode(heif_extension_guidance(&format!("读取图像尺寸失败 0x{:08X}", e.code().0 as u32)))
+            MediaError::Decode(heif_extension_guidance(&format!(
+                "读取图像尺寸失败 0x{:08X}",
+                e.code().0 as u32
+            )))
         })?;
         if w == 0 || h == 0 || (w as u64) * (h as u64) > 400_000_000 {
             return Err(MediaError::TooLarge(w, h));
         }
 
         let source: IWICBitmapSource = frame.cast().map_err(|e| {
-            MediaError::Decode(heif_extension_guidance(&format!("帧接口转换失败 0x{:08X}", e.code().0 as u32)))
+            MediaError::Decode(heif_extension_guidance(&format!(
+                "帧接口转换失败 0x{:08X}",
+                e.code().0 as u32
+            )))
         })?;
         let converter = factory.CreateFormatConverter().map_err(|e| {
-            MediaError::Decode(heif_extension_guidance(&format!("格式转换器创建失败 0x{:08X}", e.code().0 as u32)))
+            MediaError::Decode(heif_extension_guidance(&format!(
+                "格式转换器创建失败 0x{:08X}",
+                e.code().0 as u32
+            )))
         })?;
         converter
             .Initialize(
@@ -107,14 +138,22 @@ pub fn decode_heic_wic(path: Option<&Path>) -> Result<DecodedTuple, MediaError> 
                 WICBitmapPaletteTypeCustom,
             )
             .map_err(|e| {
-                MediaError::Decode(heif_extension_guidance(&format!("RGBA 像素格式转换失败 0x{:08X}", e.code().0 as u32)))
+                MediaError::Decode(heif_extension_guidance(&format!(
+                    "RGBA 像素格式转换失败 0x{:08X}",
+                    e.code().0 as u32
+                )))
             })?;
 
         let stride = w * 4;
         let mut pixels = vec![0u8; (stride as usize) * (h as usize)];
         converter
             .CopyPixels(std::ptr::null(), stride, &mut pixels)
-            .map_err(|e| MediaError::Decode(heif_extension_guidance(&format!("像素读取失败 0x{:08X}", e.code().0 as u32))))?;
+            .map_err(|e| {
+                MediaError::Decode(heif_extension_guidance(&format!(
+                    "像素读取失败 0x{:08X}",
+                    e.code().0 as u32
+                )))
+            })?;
 
         let mut icc: Option<Vec<u8>> = None;
         let mut count = 0u32;
@@ -126,7 +165,10 @@ pub fn decode_heic_wic(path: Option<&Path>) -> Result<DecodedTuple, MediaError> 
                 for ctx in contexts.into_iter().flatten() {
                     if ctx.GetType().ok() == Some(WICColorContextProfile) {
                         let mut len = 0u32;
-                        if ctx.GetProfileBytes(&mut [], &mut len).is_ok() && len > 0 && len < 16 * 1024 * 1024 {
+                        if ctx.GetProfileBytes(&mut [], &mut len).is_ok()
+                            && len > 0
+                            && len < 16 * 1024 * 1024
+                        {
                             let mut buf = vec![0u8; len as usize];
                             if ctx.GetProfileBytes(&mut buf, &mut len).is_ok() {
                                 buf.truncate(len as usize);
@@ -155,30 +197,49 @@ mod tests {
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::GENERIC_WRITE;
     use windows::Win32::Graphics::Imaging::{
-        IWICBitmapFrameEncode, IWICImagingFactory, CLSID_WICImagingFactory,
-        GUID_ContainerFormatHeif, GUID_WICPixelFormat32bppRGBA, WICBitmapEncoderNoCache,
+        CLSID_WICImagingFactory, GUID_ContainerFormatHeif, GUID_WICPixelFormat32bppRGBA,
+        IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapEncoderNoCache,
     };
+    use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, IStream, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
     };
-    use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
 
     unsafe fn try_encode_heic(path: &Path) -> Result<(), String> {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|e| e.to_string())?;
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(|e| e.to_string())?;
         let factory: IWICImagingFactory = CoCreateInstance(
-            &CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER,
-        ).map_err(|e| e.to_string())?;
-        let encoder = factory.CreateEncoder(&GUID_ContainerFormatHeif, std::ptr::null()).map_err(|e| e.to_string())?;
+            &CLSID_WICImagingFactory,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+        .map_err(|e| e.to_string())?;
+        let encoder = factory
+            .CreateEncoder(&GUID_ContainerFormatHeif, std::ptr::null())
+            .map_err(|e| e.to_string())?;
         let stream = factory.CreateStream().map_err(|e| e.to_string())?;
-        let wide: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
-        stream.InitializeFromFilename(PCWSTR(wide.as_ptr()), GENERIC_WRITE.0).map_err(|e| e.to_string())?;
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        stream
+            .InitializeFromFilename(PCWSTR(wide.as_ptr()), GENERIC_WRITE.0)
+            .map_err(|e| e.to_string())?;
         let istream: IStream = stream.cast().map_err(|e| e.to_string())?;
-        encoder.Initialize(&istream, WICBitmapEncoderNoCache).map_err(|e| e.to_string())?;
+        encoder
+            .Initialize(&istream, WICBitmapEncoderNoCache)
+            .map_err(|e| e.to_string())?;
         let mut fe: Option<IWICBitmapFrameEncode> = None;
-        encoder.CreateNewFrame(&mut fe, std::ptr::null_mut()).map_err(|e| e.to_string())?;
+        encoder
+            .CreateNewFrame(&mut fe, std::ptr::null_mut())
+            .map_err(|e| e.to_string())?;
         let fe = fe.ok_or("no frame encoder")?;
-        fe.Initialize(None::<&IPropertyBag2>).map_err(|e| e.to_string())?;
+        fe.Initialize(None::<&IPropertyBag2>)
+            .map_err(|e| e.to_string())?;
         fe.SetSize(64, 48).map_err(|e| e.to_string())?;
         let mut fmt = GUID_WICPixelFormat32bppRGBA;
         fe.SetPixelFormat(&mut fmt).map_err(|e| e.to_string())?;
@@ -188,7 +249,8 @@ mod tests {
                 pixels.extend_from_slice([(x * 4) as u8, (y * 5) as u8, 180u8, 255u8].as_slice());
             }
         }
-        fe.WritePixels(48, 64 * 4, &pixels).map_err(|e| e.to_string())?;
+        fe.WritePixels(48, 64 * 4, &pixels)
+            .map_err(|e| e.to_string())?;
         fe.Commit().map_err(|e| e.to_string())?;
         encoder.Commit().map_err(|e| e.to_string())?;
         CoUninitialize();

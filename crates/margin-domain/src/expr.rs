@@ -66,7 +66,9 @@ fn tokenize(src: &str) -> Result<Vec<Token>, ExprError> {
             i += 1;
             continue;
         }
-        if c.is_ascii_digit() || (c == '.' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit()) {
+        if c.is_ascii_digit()
+            || (c == '.' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit())
+        {
             let start = i;
             let mut seen_dot = false;
             while i < bytes.len() {
@@ -216,7 +218,11 @@ impl Parser {
                             match self.next() {
                                 Some(Token::Comma) => continue,
                                 Some(Token::RParen) => break,
-                                _ => return Err(ExprError::Syntax(format!("函数 `{name}` 参数列表未闭合"))),
+                                _ => {
+                                    return Err(ExprError::Syntax(format!(
+                                        "函数 `{name}` 参数列表未闭合"
+                                    )))
+                                }
                             }
                         }
                     }

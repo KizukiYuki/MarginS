@@ -348,11 +348,6 @@ export interface PersistedSettings {
   onboardingVersion: number;
   onboardingDismissed: boolean;
   shortcuts: Record<string, string | null>;
-  brandLogoEnabled: boolean;
-  brandLogoPosition: string;
-  brandLogoSize: number;
-  brandLogoOpacity: number;
-  brandLogoTint: string;
   customLogoEnabled: boolean;
   customLogoPosition: string;
   customLogoSize: number;
@@ -396,11 +391,6 @@ export interface SessionFile {
 }
 
 export interface LogoStyleSettings {
-  brandLogoEnabled: boolean;
-  brandLogoPosition: string;
-  brandLogoSize: number;
-  brandLogoOpacity: number;
-  brandLogoTint: string;
   customLogoEnabled: boolean;
   customLogoPosition: string;
   customLogoSize: number;
@@ -445,7 +435,6 @@ export type {
   FontRequest,
   TextOverrides,
   TextLayerOverride,
-  BrandLogoRequest,
   CustomLogoRequest,
   CoverTransform,
   SourceSize,

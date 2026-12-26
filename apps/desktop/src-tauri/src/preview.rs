@@ -6,7 +6,8 @@ use crate::AppState;
 use margin_domain::{solve_scene, SceneRequest, SolvedLayout};
 use margin_media::{decode_jpeg_proxy, PhotoInfo};
 use margin_render::{
-    encode::encode_export_with_quality, fit_preview_size, ExportFormat, RenderInput, SceneRenderer, SourceBitmap, TextRenderInfo,
+    encode::encode_export_with_quality, fit_preview_size, ExportFormat, RenderInput, SceneRenderer,
+    SourceBitmap, TextRenderInfo,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -50,7 +51,10 @@ impl<'de> Deserialize<'de> for PreviewRequest {
     {
         let raw = RawPreviewRequest::deserialize(deserializer)?;
         let mut scene_val = raw.scene;
-        let has_inline = scene_val.get("template").map(|t| !t.is_null()).unwrap_or(false);
+        let has_inline = scene_val
+            .get("template")
+            .map(|t| !t.is_null())
+            .unwrap_or(false);
         if !has_inline {
             let placeholder = margin_domain::builtin_template("blur-frame")
                 .ok_or_else(|| serde::de::Error::custom("内置预览模板缺失"))?;
@@ -59,7 +63,8 @@ impl<'de> Deserialize<'de> for PreviewRequest {
                 obj.insert("template".to_string(), tpl_val);
             }
         }
-        let scene: SceneRequest = serde_json::from_value(scene_val).map_err(serde::de::Error::custom)?;
+        let scene: SceneRequest =
+            serde_json::from_value(scene_val).map_err(serde::de::Error::custom)?;
         Ok(Self {
             revision: raw.revision,
             photo_path: raw.photo_path,
@@ -278,7 +283,10 @@ pub fn worker_loop(
     tracing::info!("preview worker ready");
 
     let mut template_cache: Vec<(String, margin_domain::Template)> = Vec::new();
-    let mut pkg_bitmap_cache: std::collections::HashMap<String, std::collections::HashMap<String, crate::image_assets::SharedBitmap>> = std::collections::HashMap::new();
+    let mut pkg_bitmap_cache: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, crate::image_assets::SharedBitmap>,
+    > = std::collections::HashMap::new();
     while let Ok(job) = rx.recv() {
         if job.revision < latest.load(Ordering::SeqCst) {
             let _ = job.respond.send(Ok(Vec::new()));
@@ -323,7 +331,13 @@ pub fn worker_loop(
             pkg_bitmap_cache.insert(pkg_key, loaded.clone());
             loaded
         };
-        let result = render_one(&mut renderer, &cache, &req_for_job, &image_ctx, &pkg_bitmaps);
+        let result = render_one(
+            &mut renderer,
+            &cache,
+            &req_for_job,
+            &image_ctx,
+            &pkg_bitmaps,
+        );
         let _ = job.respond.send(result);
         if !job.request.neighbor_paths.is_empty() {
             let _ = prefetch_tx.try_send((job.revision, job.request.neighbor_paths.clone()));
@@ -379,8 +393,9 @@ fn render_one(
         .map_err(|e| format!("预览渲染失败：{e}"))?;
     let enc_start = std::time::Instant::now();
     // B7 benchmark: PNG lossless encode is faster than JPEG q90 and avoids text ringing.
-    let encoded_img = encode_export_with_quality(&out.rgba, out.width, out.height, ExportFormat::Png, 100)
-        .map_err(|e| format!("预览编码失败：{e}"))?;
+    let encoded_img =
+        encode_export_with_quality(&out.rgba, out.width, out.height, ExportFormat::Png, 100)
+            .map_err(|e| format!("预览编码失败：{e}"))?;
     let encode_ms = enc_start.elapsed().as_secs_f64() * 1000.0;
     let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -442,7 +457,6 @@ pub async fn request_preview(
 #[allow(dead_code)]
 fn _keep(_: &Path) {}
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,11 +465,19 @@ mod tests {
     fn preview_request_accepts_omitted_and_inline_template() {
         let tpl = margin_domain::builtin_template("cinema-black").unwrap();
         let scene = SceneRequest {
-            template: tpl.clone(), params: Default::default(), text: Default::default(), author: String::new(),
-            metadata: Default::default(), source: margin_domain::SourceSize { width: 4000, height: 3000 },
-            composition: Default::default(), preview: true, max_dimension: None,
+            template: tpl.clone(),
+            params: Default::default(),
+            text: Default::default(),
+            author: String::new(),
+            metadata: Default::default(),
+            source: margin_domain::SourceSize {
+                width: 4000,
+                height: 3000,
+            },
+            composition: Default::default(),
+            preview: true,
+            max_dimension: None,
             text_layers: Default::default(),
-            brand_logo: None,
             custom_logo: None,
         };
         let mut val = serde_json::to_value(&scene).unwrap();
@@ -510,23 +532,48 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         println!("NEIGHBOR_CACHE_HIT_MAX_MS={max_hit_ms:.3}");
-        assert!(max_hit_ms < 20.0, "cache hit decode should never run; hit took {max_hit_ms:.2} ms");
+        assert!(
+            max_hit_ms < 20.0,
+            "cache hit decode should never run; hit took {max_hit_ms:.2} ms"
+        );
 
         // 512 MB byte-budget LRU: inserting 400 x 2 MB proxies must stay within budget.
         let mut c = cache.lock().unwrap();
         for idx in 0..400usize {
             let key = format!("mem-{idx}");
             let info = margin_media::PhotoInfo {
-                path: key.clone(), file_name: key.clone(), width: 2048, height: 512,
-                metadata: Default::default(), format: margin_media::ImageFormat::Jpeg,
-                file_size: 1, modified_ms: 1, icc_converted: false, has_alpha: false, warnings: vec![],
-                thumbnail_path: None, source_bit_depth: Some(8),
+                path: key.clone(),
+                file_name: key.clone(),
+                width: 2048,
+                height: 512,
+                metadata: Default::default(),
+                format: margin_media::ImageFormat::Jpeg,
+                file_size: 1,
+                modified_ms: 1,
+                icc_converted: false,
+                has_alpha: false,
+                warnings: vec![],
+                thumbnail_path: None,
+                source_bit_depth: Some(8),
             };
-            c.insert(&key, std::sync::Arc::new(CachedPhoto {
-                info, proxy: std::sync::Arc::new(vec![0u8; 2 * 1024 * 1024]), proxy_w: 2048, proxy_h: 512, last_used: idx as u64,
-            }));
-            assert!(c.total_bytes() <= PROXY_CACHE_BUDGET_BYTES, "cache exceeded 512 MB budget at insert {idx}");
+            c.insert(
+                &key,
+                std::sync::Arc::new(CachedPhoto {
+                    info,
+                    proxy: std::sync::Arc::new(vec![0u8; 2 * 1024 * 1024]),
+                    proxy_w: 2048,
+                    proxy_h: 512,
+                    last_used: idx as u64,
+                }),
+            );
+            assert!(
+                c.total_bytes() <= PROXY_CACHE_BUDGET_BYTES,
+                "cache exceeded 512 MB budget at insert {idx}"
+            );
         }
-        assert!(c.entries.len() < 300, "LRU must evict old entries to honor byte budget");
+        assert!(
+            c.entries.len() < 300,
+            "LRU must evict old entries to honor byte budget"
+        );
     }
 }

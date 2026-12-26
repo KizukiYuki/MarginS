@@ -69,5 +69,5 @@ export function composeSceneTextOverrides(args: {
   };
 }
 
-export type ExtraSceneInputs = Pick<SceneRequest, "brandLogo" | "customLogo">;
+export type ExtraSceneInputs = Pick<SceneRequest, "customLogo">;
 export type { PhotoInfo, Composition };

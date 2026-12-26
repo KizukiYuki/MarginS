@@ -6,11 +6,11 @@ use crate::encode::{encode_export, encode_preview_jpeg, ExportFormat};
 use crate::fonts::FontCatalog;
 use crate::gpu::{GpuInfo, GpuRenderer, RenderError, RenderTimings, SourceBitmap};
 use crate::logos::ImageBitmapData;
-use std::collections::HashMap;
-use std::sync::Arc;
 use crate::text::{RasterizedText, TextDiagnostics, TextEngine};
 use margin_domain::{RectF, ResolvedLayer, SceneRequest, SolvedLayout, SourceSize};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

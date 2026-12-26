@@ -71,12 +71,19 @@ impl ImageAssetContext {
         let bmp = ImageBitmapData::from_rgba(decoded.pixels, decoded.width, decoded.height).ok()?;
         let aspect = bmp.width as f64 / bmp.height.max(1) as f64;
         let shared = Arc::new(bmp);
-        *self.custom_cache.lock() = Some(CustomLogoCache { mtime_ms, bitmap: shared.clone() });
+        *self.custom_cache.lock() = Some(CustomLogoCache {
+            mtime_ms,
+            bitmap: shared.clone(),
+        });
         Some((shared, aspect))
     }
 
     pub fn custom_logo_info(&self) -> Option<CustomLogoInfo> {
-        self.load_custom_logo().map(|(b, aspect)| CustomLogoInfo { width: b.width, height: b.height, aspect })
+        self.load_custom_logo().map(|(b, aspect)| CustomLogoInfo {
+            width: b.width,
+            height: b.height,
+            aspect,
+        })
     }
 
     /// Import a local image as the global custom watermark: decode, downscale to
@@ -92,7 +99,8 @@ impl ImageAssetContext {
             let scale = 1024.0 / max_edge as f64;
             let nw = ((w as f64 * scale).round() as u32).max(1);
             let nh = ((h as f64 * scale).round() as u32).max(1);
-            pixels = margin_media::lanczos_resize(&pixels, w, h, nw, nh).map_err(|e| e.to_string())?;
+            pixels =
+                margin_media::lanczos_resize(&pixels, w, h, nw, nh).map_err(|e| e.to_string())?;
             w = nw;
             h = nh;
         }
@@ -100,7 +108,11 @@ impl ImageAssetContext {
         let dest = self.custom_logo_path();
         margin_io::write_bytes_atomic(&dest, &png).map_err(|e| e.to_string())?;
         *self.custom_cache.lock() = None;
-        Ok(CustomLogoInfo { width: w, height: h, aspect: w as f64 / h.max(1) as f64 })
+        Ok(CustomLogoInfo {
+            width: w,
+            height: h,
+            aspect: w as f64 / h.max(1) as f64,
+        })
     }
 
     pub fn clear_custom_logo(&self) -> Result<(), String> {
@@ -165,7 +177,9 @@ impl ImageAssetContext {
         for source in wanted {
             if let Some(bytes) = raw.get(source) {
                 if let Ok(decoded) = margin_media::decode_bytes(bytes) {
-                    if let Ok(bmp) = ImageBitmapData::from_rgba(decoded.pixels, decoded.width, decoded.height) {
+                    if let Ok(bmp) =
+                        ImageBitmapData::from_rgba(decoded.pixels, decoded.width, decoded.height)
+                    {
                         out.insert(source.clone(), Arc::new(bmp));
                     }
                 }
@@ -201,8 +215,13 @@ impl ImageAssetContext {
         format!("user:{}:{mtime}", template.id)
     }
 
-    pub fn logo_package_pack_assets(frame_assets: &HashMap<String, Vec<u8>>) -> Vec<(String, Vec<u8>)> {
-        let mut v: Vec<(String, Vec<u8>)> = frame_assets.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    pub fn logo_package_pack_assets(
+        frame_assets: &HashMap<String, Vec<u8>>,
+    ) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<(String, Vec<u8>)> = frame_assets
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     }

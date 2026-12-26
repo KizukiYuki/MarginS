@@ -118,14 +118,20 @@ pub(crate) fn thumb_cache_file(cache_dir: &Path, path: &str, modified_ms: u64) -
 }
 
 pub(crate) fn prune_thumb_cache(cache_dir: &Path, max_bytes: u64) {
-    let Ok(entries) = std::fs::read_dir(cache_dir) else { return };
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jpg"))
         .filter_map(|p| {
             let meta = std::fs::metadata(&p).ok()?;
-            Some((p, meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
+            Some((
+                p,
+                meta.len(),
+                meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+            ))
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -143,7 +149,11 @@ pub(crate) fn prune_thumb_cache(cache_dir: &Path, max_bytes: u64) {
     }
 }
 
-pub fn import_blocking(inputs: Vec<String>, store: PhotoStore, thumb_cache_dir: &Path) -> ImportOutcome {
+pub fn import_blocking(
+    inputs: Vec<String>,
+    store: PhotoStore,
+    thumb_cache_dir: &Path,
+) -> ImportOutcome {
     let mut skipped: Vec<ImportSkipped> = Vec::new();
     let candidates = expand_paths(&inputs, &mut skipped);
     let existing: HashSet<String> = store.read().keys().cloned().collect();
@@ -205,10 +215,9 @@ pub fn import_blocking(inputs: Vec<String>, store: PhotoStore, thumb_cache_dir: 
                     });
                     continue;
                 }
-                store.write().insert(
-                    key,
-                    Arc::new(PhotoEntry { info: info.clone() }),
-                );
+                store
+                    .write()
+                    .insert(key, Arc::new(PhotoEntry { info: info.clone() }));
                 imported.push(info);
             }
             Err(reason) => skipped.push(ImportSkipped { path, reason }),
@@ -228,12 +237,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let a1 = thumb_cache_file(&dir, "C:/a.jpg", 100);
         let a2 = thumb_cache_file(&dir, "C:/a.jpg", 200);
-        assert_ne!(a1.file_name(), a2.file_name(), "mtime change must change cache filename");
+        assert_ne!(
+            a1.file_name(),
+            a2.file_name(),
+            "mtime change must change cache filename"
+        );
         std::fs::write(&a1, vec![0u8; 1024]).unwrap();
         // Give older file an older mtime via filetime-like manual sleep-free ordering not guaranteed; test prune below budget and over budget with equal times.
         std::fs::write(&a2, vec![1u8; 1024]).unwrap();
         prune_thumb_cache(&dir, 1500);
-        let remaining: u64 = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.metadata().unwrap().len()).sum();
+        let remaining: u64 = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.metadata().unwrap().len())
+            .sum();
         assert!(remaining <= 1500);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -117,13 +117,19 @@ impl TextEngine {
 
     /// Resolve the font list for Parley. The first entry is the primary
     /// family, followed by the template fallback list and a generic fallback.
-    fn resolve_request(&self, req: &FontRequest) -> (Option<String>, Vec<FontFamilyName<'static>>, f32, FontStyle) {
+    fn resolve_request(
+        &self,
+        req: &FontRequest,
+    ) -> (Option<String>, Vec<FontFamilyName<'static>>, f32, FontStyle) {
         let matched = self.catalog.find(&req.postscript, &req.family, &req.style);
         let primary_family = matched
             .map(|m| m.family.clone())
             .unwrap_or_else(|| req.family.trim().to_string());
         let weight = matched.map(|m| m.weight as f32).unwrap_or(400.0);
-        let style = match matched.map(|m| m.style.as_str()).unwrap_or(req.style.as_str()) {
+        let style = match matched
+            .map(|m| m.style.as_str())
+            .unwrap_or(req.style.as_str())
+        {
             "Italic" => FontStyle::Italic,
             "Oblique" => FontStyle::Oblique(None),
             _ => FontStyle::Normal,
@@ -312,7 +318,12 @@ impl TextEngine {
                     else {
                         continue;
                     };
-                    let mut scaler = self.scale_ctx.builder(font_ref).size(run_size).hint(true).build();
+                    let mut scaler = self
+                        .scale_ctx
+                        .builder(font_ref)
+                        .size(run_size)
+                        .hint(true)
+                        .build();
                     for g in glyph_run.positioned_glyphs() {
                         let gid = g.id as u16;
                         if gid == 0 {
@@ -321,7 +332,10 @@ impl TextEngine {
                         let Some(img) = measure_render.render(&mut scaler, gid) else {
                             continue;
                         };
-                        if img.content != Content::Mask || img.placement.width == 0 || img.placement.height == 0 {
+                        if img.content != Content::Mask
+                            || img.placement.width == 0
+                            || img.placement.height == 0
+                        {
                             continue;
                         }
                         let px0 = (x0 + g.x).round() as i32 + img.placement.left;
@@ -377,12 +391,18 @@ impl TextEngine {
                 if !used_families.iter().any(|f| f == &family) {
                     used_families.push(family);
                 }
-                let Some(font_ref) = FontRef::from_index(font_data.data.data(), font_data.index as usize)
+                let Some(font_ref) =
+                    FontRef::from_index(font_data.data.data(), font_data.index as usize)
                 else {
                     missing_glyphs += glyph_run.clone().glyphs().count() as u32;
                     continue;
                 };
-                let mut scaler = self.scale_ctx.builder(font_ref).size(run_size).hint(true).build();
+                let mut scaler = self
+                    .scale_ctx
+                    .builder(font_ref)
+                    .size(run_size)
+                    .hint(true)
+                    .build();
                 for g in glyph_run.positioned_glyphs() {
                     let gid = g.id as u16;
                     if gid == 0 {

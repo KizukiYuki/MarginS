@@ -28,7 +28,10 @@ fn main() {
     let max_edge: u32 = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(1280);
     let text_override = args.get(7).cloned();
     let font_family = args.get(8).cloned();
-    let angle = args.get(9).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let angle = args
+        .get(9)
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
     let crop_ratio = args.get(10).and_then(|s| s.parse::<f64>().ok());
 
     let t0 = std::time::Instant::now();
@@ -45,7 +48,11 @@ fn main() {
     let decoded = decode_file(input).expect("decode");
     println!(
         "photo: {}x{} format={:?} meta={:?} warnings={:?}",
-        decoded.info.width, decoded.info.height, decoded.info.format, decoded.info.metadata, decoded.info.warnings
+        decoded.info.width,
+        decoded.info.height,
+        decoded.info.format,
+        decoded.info.metadata,
+        decoded.info.warnings
     );
     let template = builtin_template(template_id).expect("builtin template");
     let mut text = TextOverrides::default();
@@ -70,11 +77,14 @@ fn main() {
             width: decoded.info.width,
             height: decoded.info.height,
         },
-        composition: Composition { angle, crop_ratio, ..Default::default() },
+        composition: Composition {
+            angle,
+            crop_ratio,
+            ..Default::default()
+        },
         preview: mode == "preview",
         max_dimension: None,
         text_layers: Default::default(),
-        brand_logo: None,
         custom_logo: None,
     };
 
@@ -82,7 +92,12 @@ fn main() {
         let mut preview_req = req.clone();
         preview_req.max_dimension = None;
         let layout = solve_scene(&preview_req).expect("solve");
-        let (tw, th) = fit_preview_size(layout.canvas.width, layout.canvas.height, max_edge, max_edge);
+        let (tw, th) = fit_preview_size(
+            layout.canvas.width,
+            layout.canvas.height,
+            max_edge,
+            max_edge,
+        );
         let out = renderer
             .render(RenderInput {
                 layout: &layout,
@@ -186,7 +201,14 @@ fn main() {
             out.texts.iter().map(|t| &t.diagnostics).collect::<Vec<_>>()
         );
         if tw_check(decoded.info.width, decoded.info.height) {
-            println!("params: {:?}", layout.params.iter().map(|p| (&p.key, p.value, p.pixel_label.clone())).collect::<Vec<_>>());
+            println!(
+                "params: {:?}",
+                layout
+                    .params
+                    .iter()
+                    .map(|p| (&p.key, p.value, p.pixel_label.clone()))
+                    .collect::<Vec<_>>()
+            );
         }
     }
 }

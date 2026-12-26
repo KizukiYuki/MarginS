@@ -44,9 +44,8 @@ MarginS 是一款为摄影作品添加边框与署名的桌面应用。拖入 JP
 
 ### Logo、形状与装饰图层
 
-- 支持 `image` 贴图图层（包内 `assets/` PNG/JPEG 或内置单色 Logo）与 `shape` 矩形/线条图层，支持 `fit: contain/cover`、透明度、`tint` 单色着色（含随底色自动黑白的 `"auto"`）与 GPU SDF 圆角裁切；`photo` 层支持 `cornerRadius` / `strokeWidth` / `strokeColor`。
-- 可开启「自动相机品牌标识」（内置 Sony、Canon、Nikon、Fujifilm、Leica、Panasonic、OM System、Ricoh、Hasselblad、DJI 简洁自绘字形，按 EXIF `make` 自动匹配，未知品牌安全隐藏；商标归原厂商所有，可随时关闭），位置九宫格可调。
-- 可导入自定义水印图片：后端统一转码为长边 ≤1024 的透明 PNG（自动剥离原图 EXIF），支持保留原色或单色着色与透明度调节；预览与导出使用同一原始贴图按目标分辨率重绘。
+- 支持 `image` 贴图图层（包内 `assets/` PNG/JPEG）与 `shape` 矩形/线条图层，支持 `fit: contain/cover`、透明度、`tint` 单色着色（含随底色自动黑白的 `"auto"`）与 GPU SDF 圆角裁切；`photo` 层支持 `cornerRadius` / `strokeWidth` / `strokeColor`。
+- 支持上传自定义水印图片（不再内置自动相机品牌水印）：后端统一转码为长边 ≤1024 的透明 PNG（自动剥离原图 EXIF），支持九宫格位置、保留原色或单色着色、大小与不透明度调节；预览与导出使用同一原始贴图按目标分辨率重绘。
 
 ### 模板管理
 
@@ -160,4 +159,4 @@ npm run generate:types
 
 - `src/store/useAppStore.ts` 对外保持单一 store 入口，内部动作已拆分为 `src/store/slices/` 下 7 个 slice（`editor` / `history` / `photos` / `preview` / `export` / `template` / `settings`）；照片索引归一化为 `photosByPath` + `photoOrder` 并提供缓存型 `selectOrderedPhotos`。
 - 快捷键统一由 `src/lib/shortcuts.ts` 注册表与 `App.tsx` 分发器解析，`CropOverlay` 不再重复监听全局 Esc/Enter；引导定位纯函数位于 `src/lib/coachMarks.ts`。
-- 商标说明：内置相机品牌标识仅用于标注拍摄设备元数据，相关商标归原厂商所有。
+- 合规说明：应用不内置任何相机品牌字形素材；自定义水印图片由用户自行提供并负责使用权。

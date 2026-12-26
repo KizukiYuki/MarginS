@@ -1,7 +1,6 @@
 // Barrel re-exporting all ts-rs generated contracts. Regenerate via cargo test -p margin-domain --test export_bindings.
 export type { AutoFitSpec } from "./generated/AutoFitSpec";
 export type { BackdropLayer } from "./generated/BackdropLayer";
-export type { BrandLogoRequest } from "./generated/BrandLogoRequest";
 export type { CanvasSize } from "./generated/CanvasSize";
 export type { CanvasSpec } from "./generated/CanvasSpec";
 export type { Composition } from "./generated/Composition";

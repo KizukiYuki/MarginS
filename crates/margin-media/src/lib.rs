@@ -9,8 +9,8 @@ mod icc;
 mod resize;
 
 pub use decode::{
-    apply_orientation, decode_bytes, decode_file, decode_jpeg_proxy, sniff_format, DecodedBytes, DecodedPhoto,
-    ImageFormat, PhotoInfo,
+    apply_orientation, decode_bytes, decode_file, decode_jpeg_proxy, sniff_format, DecodedBytes,
+    DecodedPhoto, ImageFormat, PhotoInfo,
 };
 pub use exif_meta::{read_exif_metadata, read_exif_tiff_bytes};
 pub use exif_write::{build_exif_tiff, inject_jpeg_exif, inject_png_exif, inject_webp_exif};

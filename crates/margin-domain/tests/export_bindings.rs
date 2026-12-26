@@ -8,7 +8,8 @@ use ts_rs::{Config, TS};
 
 #[test]
 fn export_ts_contract_bindings() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/types/generated");
+    let dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/types/generated");
     fs::create_dir_all(&dir).expect("create generated dir");
     for entry in fs::read_dir(&dir).unwrap() {
         let p = entry.unwrap().path();
@@ -21,10 +22,17 @@ fn export_ts_contract_bindings() {
     SceneRequest::export_all(&cfg).expect("export SceneRequest");
     SolvedLayout::export_all(&cfg).expect("export SolvedLayout");
     ResolvedText::export_all(&cfg).expect("export ResolvedText");
-    BrandLogoRequest::export_all(&cfg).expect("export BrandLogoRequest");
     CustomLogoRequest::export_all(&cfg).expect("export CustomLogoRequest");
 
     let files: Vec<_> = fs::read_dir(&dir).unwrap().collect();
-    assert!(files.len() >= 20, "expected many generated contracts, got {}", files.len());
-    println!("Exported {} TS contract files to {}", files.len(), dir.display());
+    assert!(
+        files.len() >= 20,
+        "expected many generated contracts, got {}",
+        files.len()
+    );
+    println!(
+        "Exported {} TS contract files to {}",
+        files.len(),
+        dir.display()
+    );
 }

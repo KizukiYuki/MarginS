@@ -1,7 +1,9 @@
 //! File-level concerns: `.msframe` packages, atomic JSON state, safe export
 //! naming and built-in template resources.
 
-use margin_domain::{builtin_templates, is_builtin_id, solve_scene, Template, TemplateError, TextOverrides};
+use margin_domain::{
+    builtin_templates, is_builtin_id, solve_scene, Template, TemplateError, TextOverrides,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::io::{Cursor, Read, Write};
@@ -96,7 +98,6 @@ pub fn validate_template_deep(template: &Template) -> Result<(), IoError> {
                 preview,
                 max_dimension: None,
                 text_layers: Default::default(),
-                brand_logo: None,
                 custom_logo: None,
             };
             let layout = solve_scene(&req)
@@ -119,7 +120,9 @@ fn validate_asset_entry_name(name: &str) -> Result<(), IoError> {
     }
     let lower = file_name.to_ascii_lowercase();
     if !(lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) {
-        return Err(IoError::Security(format!("{name}（assets 仅允许 PNG/JPEG）")));
+        return Err(IoError::Security(format!(
+            "{name}（assets 仅允许 PNG/JPEG）"
+        )));
     }
     Ok(())
 }
@@ -170,18 +173,26 @@ fn jpeg_header_dimensions(bytes: &[u8]) -> Result<(u32, u32), IoError> {
 
 fn validate_image_asset_bytes(name: &str, bytes: &[u8]) -> Result<(u32, u32), IoError> {
     if bytes.len() > MAX_ASSET_FILE_BYTES {
-        return Err(IoError::Package(format!("贴图 `{name}` 超过 10 MB 文件大小限制")));
+        return Err(IoError::Package(format!(
+            "贴图 `{name}` 超过 10 MB 文件大小限制"
+        )));
     }
     let lower = name.to_ascii_lowercase();
     let dims = if lower.ends_with(".png") {
-        if bytes.len() < 24 || !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) || &bytes[12..16] != b"IHDR" {
-            return Err(IoError::Security(format!("贴图 `{name}` 扩展名为 PNG 但文件头魔数不符")));
+        if bytes.len() < 24
+            || !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+            || &bytes[12..16] != b"IHDR"
+        {
+            return Err(IoError::Security(format!(
+                "贴图 `{name}` 扩展名为 PNG 但文件头魔数不符"
+            )));
         }
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
         let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
         (w, h)
     } else {
-        jpeg_header_dimensions(bytes).map_err(|_| IoError::Security(format!("贴图 `{name}` 不是有效的 JPEG 文件")))?
+        jpeg_header_dimensions(bytes)
+            .map_err(|_| IoError::Security(format!("贴图 `{name}` 不是有效的 JPEG 文件")))?
     };
     if dims.0 == 0 || dims.1 == 0 || dims.0 > MAX_ASSET_DIMENSION || dims.1 > MAX_ASSET_DIMENSION {
         return Err(IoError::Package(format!(
@@ -258,7 +269,9 @@ pub fn load_msframe(package: &[u8]) -> Result<LoadedFrame, IoError> {
             other if other.starts_with("assets/") => {
                 validate_asset_entry_name(other)?;
                 if declared > MAX_ASSET_FILE_BYTES {
-                    return Err(IoError::Package(format!("贴图 `{other}` 超过 10 MB 大小限制")));
+                    return Err(IoError::Package(format!(
+                        "贴图 `{other}` 超过 10 MB 大小限制"
+                    )));
                 }
                 let mut bytes = Vec::with_capacity(declared.min(MAX_ASSET_FILE_BYTES));
                 file.take((MAX_ASSET_FILE_BYTES + 1) as u64)
@@ -403,7 +416,9 @@ pub fn load_builtin_frames() -> Result<Vec<LoadedFrame>, IoError> {
     let domain = builtin_templates();
     for (a, b) in out.iter().zip(domain.iter()) {
         if a.template.id != b.id || a.template.params.len() != b.params.len() {
-            return Err(IoError::Validation("内置模板资源与 domain 定义不一致".into()));
+            return Err(IoError::Validation(
+                "内置模板资源与 domain 定义不一致".into(),
+            ));
         }
     }
     Ok(out)
@@ -448,7 +463,8 @@ fn temp_suffix() -> u64 {
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), IoError> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| IoError::Fs(format!("{}：{e}", parent.display())))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| IoError::Fs(format!("{}：{e}", parent.display())))?;
     }
     let file_name = path
         .file_name()
@@ -495,7 +511,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), IoError> {
 pub fn sanitize_file_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
-        let bad = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (ch as u32) < 0x20;
+        let bad = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || (ch as u32) < 0x20;
         out.push(if bad { '_' } else { ch });
     }
     let trimmed = out.trim().trim_end_matches(['.', ' ']).to_string();
@@ -503,7 +520,10 @@ pub fn sanitize_file_component(input: &str) -> String {
         return "未命名".into();
     }
     let upper = trimmed.to_ascii_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
+    let reserved = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
     let base = upper.split('.').next().unwrap_or("").to_string();
     if reserved.contains(&base.as_str()) {
         return format!("_{trimmed}");
@@ -551,13 +571,15 @@ pub fn unique_output_path(dir: &Path, base: &str, extension: &str) -> PathBuf {
 /// Write an exported file atomically: create the directory if needed, reserve
 /// a unique name (never overwriting), write a temp file in the same directory,
 /// then rename into place. Returns the final path.
-pub fn write_export_atomic(dir: &Path, base: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf, IoError> {
+pub fn write_export_atomic(
+    dir: &Path,
+    base: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, IoError> {
     std::fs::create_dir_all(dir).map_err(|e| IoError::Fs(format!("{}：{e}", dir.display())))?;
     let final_path = unique_output_path(dir, base, extension);
-    let tmp = dir.join(format!(
-        ".margins-export-{:016x}.tmp",
-        temp_suffix()
-    ));
+    let tmp = dir.join(format!(".margins-export-{:016x}.tmp", temp_suffix()));
     let write_result = (|| -> Result<(), IoError> {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -646,7 +668,10 @@ mod tests {
         let t = Template::from_json_str(bad).unwrap();
         assert!(validate_template_deep(&t).is_err());
         let unknown_layer = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"s","type":"bezier-path"}]}"##;
-        assert!(matches!(Template::from_json_str(unknown_layer), Err(TemplateError::UnsupportedLayer(_))));
+        assert!(matches!(
+            Template::from_json_str(unknown_layer),
+            Err(TemplateError::UnsupportedLayer(_))
+        ));
         let v1_with_shape = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"p","type":"photo","frame":{"x":0,"y":0,"w":10,"h":10},"fit":"natural"},{"id":"s","type":"shape","kind":"rect","frame":{"x":0,"y":0,"w":5,"h":5},"color":"#FFFFFF"}]}"##;
         assert!(Template::from_json_str(v1_with_shape).is_err());
     }
@@ -655,7 +680,10 @@ mod tests {
     fn naming_is_safe_and_never_overwrites() {
         assert_eq!(sanitize_file_component("a/b:c*?"), "a_b_c__");
         assert_eq!(sanitize_file_component("CON"), "_CON");
-        assert_eq!(default_export_base("_DSC8559.jpg", "高斯模糊包围边框"), "_DSC8559_高斯模糊包围边框");
+        assert_eq!(
+            default_export_base("_DSC8559.jpg", "高斯模糊包围边框"),
+            "_DSC8559_高斯模糊包围边框"
+        );
         let dir = std::env::temp_dir().join(format!("margins-io-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p1 = write_export_atomic(&dir, "photo_模板", "jpg", b"one").unwrap();
@@ -675,13 +703,20 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod asset_security_tests {
     use super::*;
     use std::io::Write;
 
-    fn real_png() -> Vec<u8> { [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 6, 0, 0, 0, 169, 241, 158, 126, 0, 0, 0, 21, 73, 68, 65, 84, 120, 156, 99, 60, 97, 36, 247, 159, 1, 9, 48, 33, 115, 136, 19, 0, 0, 137, 238, 2, 31, 203, 60, 122, 197, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130].to_vec() }
+    fn real_png() -> Vec<u8> {
+        [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4,
+            8, 6, 0, 0, 0, 169, 241, 158, 126, 0, 0, 0, 21, 73, 68, 65, 84, 120, 156, 99, 60, 97,
+            36, 247, 159, 1, 9, 48, 33, 115, 136, 19, 0, 0, 137, 238, 2, 31, 203, 60, 122, 197, 0,
+            0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ]
+        .to_vec()
+    }
 
     fn template_with_asset(source: &str) -> Template {
         let json = format!(
@@ -704,7 +739,8 @@ mod asset_security_tests {
     fn valid_asset_pack_and_load_roundtrip() {
         let t = template_with_asset("assets/logo.png");
         let png = real_png();
-        let pkg = pack_msframe_with_assets(&t, &[], &[("assets/logo.png".into(), png.clone())]).unwrap();
+        let pkg =
+            pack_msframe_with_assets(&t, &[], &[("assets/logo.png".into(), png.clone())]).unwrap();
         let loaded = load_msframe(&pkg).unwrap();
         assert_eq!(loaded.assets.get("assets/logo.png"), Some(&png));
         assert!(loaded.template.uses_v2_layers());
@@ -717,11 +753,24 @@ mod asset_security_tests {
         let zip_bytes = make_zip(&[("template.json", &json)]);
         assert!(load_msframe(&zip_bytes).is_err());
 
-        for bad_src in ["https://evil.example/logo.png", "C:/Windows/logo.png", "file:///C:/x.png", "../secret.png", "assets/../escape.png", "assets\\evil.png"] {
-            assert!(margin_domain::template::validate_image_source(bad_src).is_err(), "must reject {bad_src}");
+        for bad_src in [
+            "https://evil.example/logo.png",
+            "C:/Windows/logo.png",
+            "file:///C:/x.png",
+            "../secret.png",
+            "assets/../escape.png",
+            "assets\\evil.png",
+        ] {
+            assert!(
+                margin_domain::template::validate_image_source(bad_src).is_err(),
+                "must reject {bad_src}"
+            );
             let good_json = serde_json::to_string(&template_with_asset("assets/ok.png")).unwrap();
             let bad_json = good_json.replace("assets/ok.png", bad_src);
-            assert!(Template::from_json_str(&bad_json).is_err(), "template parse must reject {bad_src}");
+            assert!(
+                Template::from_json_str(&bad_json).is_err(),
+                "template parse must reject {bad_src}"
+            );
         }
     }
 
@@ -748,7 +797,9 @@ mod asset_security_tests {
         let z = make_zip(&[("assets/bomb.png", &bomb)]);
         assert!(load_msframe(&z).is_err());
 
-        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x50, 0x00, 0x50, 0x00];
+        let mut jpg = vec![
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x50, 0x00, 0x50, 0x00,
+        ];
         jpg.resize(24, 0);
         assert!(validate_image_asset_bytes("assets/huge.jpg", &jpg).is_err());
     }

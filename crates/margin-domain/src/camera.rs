@@ -117,7 +117,10 @@ pub fn normalize_camera(make: Option<&str>, model: Option<&str>) -> Option<Strin
         let first_token = md.split_whitespace().next().unwrap_or("").to_uppercase();
         let make_first = key_make.split_whitespace().next().unwrap_or("").to_string();
         if first_token == make_first || md.to_uppercase().starts_with(&key_make) {
-            return Some(format!("{brand} {}", md.split_once(' ').map(|x| x.1).unwrap_or(md)));
+            return Some(format!(
+                "{brand} {}",
+                md.split_once(' ').map(|x| x.1).unwrap_or(md)
+            ));
         }
         return Some(format!("{brand} {md}"));
     }
@@ -127,7 +130,12 @@ pub fn normalize_camera(make: Option<&str>, model: Option<&str>) -> Option<Strin
 /// Camera label shown by `{camera}`: user override, then dictionary, then
 /// cleaned Make + Model fallback.
 pub fn camera_display(meta: &PhotoMetadata) -> Option<String> {
-    if let Some(custom) = meta.camera_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom) = meta
+        .camera_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return Some(custom.to_string());
     }
     normalize_camera(meta.make.as_deref(), meta.model.as_deref())
@@ -155,7 +163,10 @@ mod tests {
             normalize_camera(Some("NIKON CORPORATION"), Some("NIKON D850")).as_deref(),
             Some("Nikon D850")
         );
-        assert_eq!(normalize_camera(None, Some("  X100  ")).as_deref(), Some("X100"));
+        assert_eq!(
+            normalize_camera(None, Some("  X100  ")).as_deref(),
+            Some("X100")
+        );
         assert_eq!(normalize_camera(None, None), None);
     }
 

@@ -1,13 +1,13 @@
 //! Template management: built-in resources, user `.msframe` packages,
 //! rename/delete/import/export.
 
+use crate::image_assets::ImageAssetContext;
 use crate::state::AppState;
 use margin_domain::{is_builtin_id, Template};
 use margin_io::{
     load_builtin_frames, load_msframe, load_user_msframe, pack_msframe_with_assets,
     write_bytes_atomic, LoadedFrame,
 };
-use crate::image_assets::ImageAssetContext;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +54,12 @@ pub fn list_all_templates(state: &AppState) -> Result<Vec<TemplateEntry>, String
     if let Ok(dir) = std::fs::read_dir(&state.paths.templates_dir) {
         for entry in dir.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("msframe")) != Some(true) {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("msframe"))
+                != Some(true)
+            {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&path) else {
@@ -69,8 +74,12 @@ pub fn list_all_templates(state: &AppState) -> Result<Vec<TemplateEntry>, String
                         template: frame.template,
                     });
                 }
-                Ok(_) => tracing::warn!(path = %path.display(), "user template shadows a built-in id; ignored"),
-                Err(e) => tracing::warn!(path = %path.display(), error = %e, "invalid user template skipped"),
+                Ok(_) => {
+                    tracing::warn!(path = %path.display(), "user template shadows a built-in id; ignored")
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "invalid user template skipped")
+                }
             }
         }
     }
@@ -128,7 +137,8 @@ pub fn save_user_template(
         .and_then(|bytes| load_msframe(&bytes).ok())
         .map(|f| ImageAssetContext::logo_package_pack_assets(&f.assets))
         .unwrap_or_default();
-    let package = pack_msframe_with_assets(&to_save, &preview, &existing_assets).map_err(|e| e.to_string())?;
+    let package = pack_msframe_with_assets(&to_save, &preview, &existing_assets)
+        .map_err(|e| e.to_string())?;
     write_bytes_atomic(&path, &package).map_err(|e| e.to_string())?;
     Ok(to_save)
 }
@@ -144,7 +154,11 @@ pub fn delete_user_template(state: &AppState, id: &str) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("删除模板失败：{e}"))
 }
 
-pub fn rename_user_template(state: &AppState, id: &str, new_name: &str) -> Result<Template, String> {
+pub fn rename_user_template(
+    state: &AppState,
+    id: &str,
+    new_name: &str,
+) -> Result<Template, String> {
     if is_builtin_id(id) {
         return Err("内置模板不可重命名".into());
     }
@@ -161,7 +175,8 @@ pub fn rename_user_template(state: &AppState, id: &str, new_name: &str) -> Resul
     let mut template = frame.template;
     template.name = name.to_string();
     let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
-    let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?;
+    let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec)
+        .map_err(|e| e.to_string())?;
     write_bytes_atomic(&path, &package).map_err(|e| e.to_string())?;
     Ok(template)
 }
@@ -178,7 +193,11 @@ fn sanitize_template_id(raw: &str) -> String {
         }
     }
     let trimmed = out.trim_matches(['-', '_']).to_string();
-    let trimmed = if trimmed.is_empty() { "template".into() } else { trimmed };
+    let trimmed = if trimmed.is_empty() {
+        "template".into()
+    } else {
+        trimmed
+    };
     trimmed.chars().take(36).collect()
 }
 
@@ -204,12 +223,14 @@ pub fn import_template_files(state: &AppState, paths: Vec<String>) -> Vec<Templa
             let bytes = std::fs::read(&path).map_err(|e| format!("无法读取文件：{e}"))?;
             let frame = load_user_msframe(&bytes).map_err(|e| e.to_string())?;
             let mut template = frame.template;
-            let exists = is_builtin_id(&template.id) || user_template_path(state, &template.id).exists();
+            let exists =
+                is_builtin_id(&template.id) || user_template_path(state, &template.id).exists();
             if exists {
                 template.id = unique_template_id(state, &template.id);
             }
             let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
-            let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?;
+            let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec)
+                .map_err(|e| e.to_string())?;
             let dest = user_template_path(state, &template.id);
             write_bytes_atomic(&dest, &package).map_err(|e| e.to_string())?;
             Ok(template)
@@ -236,7 +257,8 @@ pub fn export_template_file(state: &AppState, id: &str, dest: &str) -> Result<St
     let bytes = if is_builtin_id(id) {
         let frame = builtin_frame(id)?;
         let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
-        pack_msframe_with_assets(&frame.template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?
+        pack_msframe_with_assets(&frame.template, &frame.preview_png, &assets_vec)
+            .map_err(|e| e.to_string())?
     } else {
         let path = user_template_path(state, id);
         std::fs::read(&path).map_err(|e| format!("读取模板失败：{e}"))?

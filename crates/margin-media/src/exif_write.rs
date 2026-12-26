@@ -21,7 +21,13 @@ struct Entry {
 fn ascii_entry(tag: u16, text: &str) -> Entry {
     let mut data: Vec<u8> = text
         .chars()
-        .map(|c| if c.is_ascii() && c != '\0' { c as u8 } else { b'?' })
+        .map(|c| {
+            if c.is_ascii() && c != '\0' {
+                c as u8
+            } else {
+                b'?'
+            }
+        })
         .collect();
     data.push(0);
     Entry {
@@ -112,19 +118,38 @@ fn normalize_datetime(raw: &str) -> Option<String> {
 
 /// Build a little-endian TIFF/EXIF blob containing only safe fields. Returns
 /// `None` when there is nothing worth writing.
-pub fn build_exif_tiff(meta: &PhotoMetadata, include_camera: bool, include_copyright: bool) -> Option<Vec<u8>> {
+pub fn build_exif_tiff(
+    meta: &PhotoMetadata,
+    include_camera: bool,
+    include_copyright: bool,
+) -> Option<Vec<u8>> {
     let mut ifd0: Vec<Entry> = Vec::new();
     ifd0.push(short_entry(0x0112, 1)); // Orientation = 1 (already rotated)
     if include_camera {
-        if let Some(make) = meta.make.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(make) = meta
+            .make
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             ifd0.push(ascii_entry(0x010F, make));
         }
-        if let Some(model) = meta.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(model) = meta
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             ifd0.push(ascii_entry(0x0110, model));
         }
     }
     if include_copyright {
-        if let Some(cr) = meta.copyright.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(cr) = meta
+            .copyright
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             ifd0.push(ascii_entry(0x8298, cr));
         }
     }
@@ -147,13 +172,22 @@ pub fn build_exif_tiff(meta: &PhotoMetadata, include_camera: bool, include_copyr
             let iso16 = iso.min(u16::MAX as u32) as u16;
             exif_ifd.push(short_entry(0x8827, iso16));
         }
-        if let Some(dt) = meta.date_time_original.as_deref().and_then(normalize_datetime) {
+        if let Some(dt) = meta
+            .date_time_original
+            .as_deref()
+            .and_then(normalize_datetime)
+        {
             exif_ifd.push(ascii_entry(0x9003, &dt));
         }
         if let Some(fl) = meta.focal_length.filter(|v| *v > 0.0) {
             exif_ifd.push(rational_entry(0x920A, fl, false));
         }
-        if let Some(lens) = meta.lens.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(lens) = meta
+            .lens
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             exif_ifd.push(ascii_entry(0xA434, lens));
         }
     }
@@ -168,7 +202,11 @@ pub fn build_exif_tiff(meta: &PhotoMetadata, include_camera: bool, include_copyr
 
     let ifd0_size = 2 + ifd0.len() * 12 + 4;
     let exif_offset = 8 + ifd0_size;
-    let exif_size = if write_exif_ifd { 2 + exif_ifd.len() * 12 + 4 } else { 0 };
+    let exif_size = if write_exif_ifd {
+        2 + exif_ifd.len() * 12 + 4
+    } else {
+        0
+    };
     let data_offset = 8 + ifd0_size + exif_size;
 
     // Assign offsets for out-of-line values.
@@ -394,8 +432,14 @@ mod tests {
             .map(|i| 10 + i * 12)
             .find(|&off| u16::from_le_bytes([tiff[off], tiff[off + 1]]) == 0x0112)
             .unwrap();
-        assert_eq!(u16::from_le_bytes([tiff[orient_off + 2], tiff[orient_off + 3]]), 3);
-        assert_eq!(u16::from_le_bytes([tiff[orient_off + 8], tiff[orient_off + 9]]), 1);
+        assert_eq!(
+            u16::from_le_bytes([tiff[orient_off + 2], tiff[orient_off + 3]]),
+            3
+        );
+        assert_eq!(
+            u16::from_le_bytes([tiff[orient_off + 8], tiff[orient_off + 9]]),
+            1
+        );
         let exif_ptr = (0..n)
             .map(|i| 10 + i * 12)
             .find(|&off| u16::from_le_bytes([tiff[off], tiff[off + 1]]) == 0x8769)
@@ -411,15 +455,23 @@ mod tests {
             .map(|i| exif_off + 2 + i * 12)
             .find(|&off| u16::from_le_bytes([tiff[off], tiff[off + 1]]) == 0x8827)
             .unwrap();
-        assert_eq!(u16::from_le_bytes([tiff[iso_entry + 2], tiff[iso_entry + 3]]), 3);
-        assert_eq!(u16::from_le_bytes([tiff[iso_entry + 8], tiff[iso_entry + 9]]), 400);
+        assert_eq!(
+            u16::from_le_bytes([tiff[iso_entry + 2], tiff[iso_entry + 3]]),
+            3
+        );
+        assert_eq!(
+            u16::from_le_bytes([tiff[iso_entry + 8], tiff[iso_entry + 9]]),
+            400
+        );
     }
 
     #[test]
     fn copyright_is_optional() {
         let without = build_exif_tiff(&sample_meta(), true, false).unwrap();
         let with = build_exif_tiff(&sample_meta(), true, true).unwrap();
-        assert!(with.windows(9).any(|w| w == b"\xA9Kizuki\0" || w == b"Kizuki\0\0" || w.contains(&b'K')));
+        assert!(with
+            .windows(9)
+            .any(|w| w == b"\xA9Kizuki\0" || w == b"Kizuki\0\0" || w.contains(&b'K')));
         assert!(without.len() < with.len());
     }
 

@@ -54,7 +54,11 @@ impl FontCatalog {
             if by_family_and_style.is_some() {
                 return by_family_and_style;
             }
-            if let Some(f) = self.fonts.iter().find(|f| f.family.eq_ignore_ascii_case(fam)) {
+            if let Some(f) = self
+                .fonts
+                .iter()
+                .find(|f| f.family.eq_ignore_ascii_case(fam))
+            {
                 return Some(f);
             }
         }
@@ -122,7 +126,8 @@ pub fn enumerate_system_fonts() -> FontCatalog {
             // Load data through Fontique's source cache; cache per file so
             // collections with many faces are only read once.
             let blob = info.load(Some(&mut source_cache));
-            let owned_data: Option<Arc<Vec<u8>>> = blob.as_ref().map(|b| Arc::new(b.data().to_vec()));
+            let owned_data: Option<Arc<Vec<u8>>> =
+                blob.as_ref().map(|b| Arc::new(b.data().to_vec()));
             // Fall back to a direct read when loading via the cache failed.
             let owned_data = owned_data.or_else(|| {
                 file_path.as_ref().and_then(|p| {
@@ -203,7 +208,10 @@ pub fn enumerate_system_fonts() -> FontCatalog {
 }
 
 fn sanitize_postscript(family: &str, _info: &parley::fontique::FontInfo) -> String {
-    let mut out: String = family.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let mut out: String = family
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
     if out.is_empty() {
         out = "Font".into();
     }
@@ -211,7 +219,12 @@ fn sanitize_postscript(family: &str, _info: &parley::fontique::FontInfo) -> Stri
 }
 
 /// Render a quick test string with Swash (used by P0 diagnostics).
-pub fn probe_font_render(catalog: &FontCatalog, family: &str, text: &str, size: f32) -> Option<(u32, u32)> {
+pub fn probe_font_render(
+    catalog: &FontCatalog,
+    family: &str,
+    text: &str,
+    size: f32,
+) -> Option<(u32, u32)> {
     let entry = catalog.find_family(family)?;
     let data = std::fs::read(&entry.path).ok()?;
     let font = FontRef::from_index(&data, entry.index as usize)?;

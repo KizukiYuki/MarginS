@@ -84,11 +84,6 @@ export default function CanvasStage() {
   const photoOverrides = useAppStore((s) => s.photoOverrides);
   const globalTextContent = useAppStore((s) => s.textContent);
   const layerTextStyles = useAppStore((s) => s.layerTextStyles);
-  const brandLogoEnabled = useAppStore((s) => s.brandLogoEnabled);
-  const brandLogoPosition = useAppStore((s) => s.brandLogoPosition);
-  const brandLogoSize = useAppStore((s) => s.brandLogoSize);
-  const brandLogoOpacity = useAppStore((s) => s.brandLogoOpacity);
-  const brandLogoTint = useAppStore((s) => s.brandLogoTint);
   const customLogoEnabled = useAppStore((s) => s.customLogoEnabled);
   const customLogoPosition = useAppStore((s) => s.customLogoPosition);
   const customLogoSize = useAppStore((s) => s.customLogoSize);
@@ -209,11 +204,6 @@ export default function CanvasStage() {
     globalTextContent,
     layerTextStyles,
     photoOverrides,
-    brandLogoEnabled,
-    brandLogoPosition,
-    brandLogoSize,
-    brandLogoOpacity,
-    brandLogoTint,
     customLogoEnabled,
     customLogoPosition,
     customLogoSize,

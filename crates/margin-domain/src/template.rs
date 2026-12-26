@@ -1,9 +1,9 @@
 //! Declarative `.msframe` template data model.
 
-use ts_rs::TS;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use ts_rs::TS;
 
 pub const SCHEMA_V1: &str = "margins.frame/1";
 pub const SCHEMA_V2: &str = "margins.frame/2";
@@ -311,7 +311,7 @@ fn default_one_expr() -> ExprValue {
 #[ts(optional_fields = nullable)]
 pub struct ImageLayer {
     pub id: String,
-    /// `assets/...` inside the `.msframe` package, or `builtin-logo:<key>`.
+    /// `assets/...` inside the `.msframe` package. Legacy `builtin-logo:<key>` is accepted on import but skipped when solving.
     pub source: String,
     pub frame: RectExpr,
     #[serde(default = "default_image_fit")]
@@ -353,8 +353,14 @@ pub enum LayerSpec {
 /// Validate an `image` layer `source` string for local-only, safe references.
 pub fn validate_image_source(source: &str) -> Result<(), TemplateError> {
     if let Some(brand_key) = source.strip_prefix("builtin-logo:") {
-        if brand_key.is_empty() || !brand_key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err(TemplateError::Invalid(format!("内置 Logo 标识 `{source}` 不合法")));
+        if brand_key.is_empty()
+            || !brand_key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Err(TemplateError::Invalid(format!(
+                "内置 Logo 标识 `{source}` 不合法"
+            )));
         }
         return Ok(());
     }
@@ -363,12 +369,21 @@ pub fn validate_image_source(source: &str) -> Result<(), TemplateError> {
             "贴图来源 `{source}` 必须是模板包内 assets/ 路径或内置 Logo 标识（禁止磁盘路径或 URL）"
         )));
     }
-    if source.contains('\\') || source.contains("..") || source.contains(':') || source.starts_with('/') || source.len() > 120 {
-        return Err(TemplateError::Invalid(format!("贴图路径 `{source}` 不合法")));
+    if source.contains('\\')
+        || source.contains("..")
+        || source.contains(':')
+        || source.starts_with('/')
+        || source.len() > 120
+    {
+        return Err(TemplateError::Invalid(format!(
+            "贴图路径 `{source}` 不合法"
+        )));
     }
     let lower = source.to_ascii_lowercase();
     if !(lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) {
-        return Err(TemplateError::Invalid(format!("贴图 `{source}` 仅支持 PNG/JPEG 文件")));
+        return Err(TemplateError::Invalid(format!(
+            "贴图 `{source}` 仅支持 PNG/JPEG 文件"
+        )));
     }
     Ok(())
 }
@@ -384,7 +399,10 @@ impl Template {
         if let Some(layers) = value.get("layers").and_then(|v| v.as_array()) {
             for layer in layers {
                 if let Some(kind) = layer.get("type").and_then(|v| v.as_str()) {
-                    if !matches!(kind, "photo" | "blurred-backdrop" | "text" | "image" | "shape") {
+                    if !matches!(
+                        kind,
+                        "photo" | "blurred-backdrop" | "text" | "image" | "shape"
+                    ) {
                         return Err(TemplateError::UnsupportedLayer(kind.to_string()));
                     }
                 } else {
@@ -392,8 +410,8 @@ impl Template {
                 }
             }
         }
-        let template: Template = serde_json::from_value(value)
-            .map_err(|e| TemplateError::Json(e.to_string()))?;
+        let template: Template =
+            serde_json::from_value(value).map_err(|e| TemplateError::Json(e.to_string()))?;
         template.validate()?;
         Ok(template)
     }
@@ -403,7 +421,10 @@ impl Template {
             return Err(TemplateError::UnsupportedSchema(self.schema.clone()));
         }
         if self.schema != SCHEMA_V2
-            && self.layers.iter().any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
+            && self
+                .layers
+                .iter()
+                .any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
         {
             return Err(TemplateError::Invalid(
                 "包含 image 或 shape 图层时模板 schema 必须为 margins.frame/2".into(),
@@ -430,7 +451,12 @@ impl Template {
             if !param_names.insert(name.clone()) {
                 return Err(TemplateError::Invalid(format!("参数 `{name}` 重复")));
             }
-            for (label, v) in [("default", p.default), ("min", p.min), ("max", p.max), ("step", p.step)] {
+            for (label, v) in [
+                ("default", p.default),
+                ("min", p.min),
+                ("max", p.max),
+                ("step", p.step),
+            ] {
                 if !v.is_finite() {
                     return Err(TemplateError::Invalid(format!(
                         "参数 `{name}` 的 {label} 不是有限数值"
@@ -443,7 +469,9 @@ impl Template {
                 )));
             }
             if p.step <= 0.0 {
-                return Err(TemplateError::Invalid(format!("参数 `{name}` 的步进必须大于 0")));
+                return Err(TemplateError::Invalid(format!(
+                    "参数 `{name}` 的步进必须大于 0"
+                )));
             }
             match p.kind.as_str() {
                 "ratio" => match p.of.as_deref() {
@@ -471,9 +499,7 @@ impl Template {
             }
             if let Some(key) = self.params.get(name) {
                 let _ = key;
-                return Err(TemplateError::Invalid(format!(
-                    "变量 `{name}` 与参数重名"
-                )));
+                return Err(TemplateError::Invalid(format!("变量 `{name}` 与参数重名")));
             }
             if let ExprValue::Text(s) = val {
                 crate::expr::parse(s)
@@ -597,7 +623,9 @@ impl Template {
                         )));
                     }
                     if t.auto_fit.enabled
-                        && (t.auto_fit.min_scale <= 0.0 || t.auto_fit.min_scale > 1.0 || t.auto_fit.max_lines == 0)
+                        && (t.auto_fit.min_scale <= 0.0
+                            || t.auto_fit.min_scale > 1.0
+                            || t.auto_fit.max_lines == 0)
                     {
                         return Err(TemplateError::Invalid(format!(
                             "文字层 `{}` 的 autoFit 配置不合法",
@@ -615,7 +643,9 @@ impl Template {
             }
         }
         if photos != 1 {
-            return Err(TemplateError::Invalid("模板必须且只能包含一个主照片槽".into()));
+            return Err(TemplateError::Invalid(
+                "模板必须且只能包含一个主照片槽".into(),
+            ));
         }
         if backdrops > 1 {
             return Err(TemplateError::Invalid("模板最多包含一个模糊背景层".into()));
@@ -626,7 +656,9 @@ impl Template {
     /// Return a clone with the given parameter defaults replaced.
     /// True when the template declares v2-only layer types (`image` / `shape`).
     pub fn uses_v2_layers(&self) -> bool {
-        self.layers.iter().any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
+        self.layers
+            .iter()
+            .any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
     }
 
     pub fn with_param_defaults(&self, overrides: &IndexMap<String, f64>) -> Self {

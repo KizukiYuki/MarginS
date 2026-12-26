@@ -42,11 +42,6 @@ export default function PersistenceBridge() {
   const shortcutOverrides = useAppStore((s) => s.shortcutOverrides);
   const onboardingVersion = useAppStore((s) => s.onboardingVersion);
   const onboardingDismissed = useAppStore((s) => s.onboardingDismissed);
-  const brandLogoEnabled = useAppStore((s) => s.brandLogoEnabled);
-  const brandLogoPosition = useAppStore((s) => s.brandLogoPosition);
-  const brandLogoSize = useAppStore((s) => s.brandLogoSize);
-  const brandLogoOpacity = useAppStore((s) => s.brandLogoOpacity);
-  const brandLogoTint = useAppStore((s) => s.brandLogoTint);
   const customLogoEnabled = useAppStore((s) => s.customLogoEnabled);
   const customLogoPosition = useAppStore((s) => s.customLogoPosition);
   const customLogoSize = useAppStore((s) => s.customLogoSize);
@@ -116,11 +111,6 @@ export default function PersistenceBridge() {
     shortcutOverrides,
     onboardingVersion,
     onboardingDismissed,
-    brandLogoEnabled,
-    brandLogoPosition,
-    brandLogoSize,
-    brandLogoOpacity,
-    brandLogoTint,
     customLogoEnabled,
     customLogoPosition,
     customLogoSize,

@@ -4,7 +4,7 @@ import type { RectExpr } from "./RectExpr";
 
 export type ImageLayer = { id: string, 
 /**
- * `assets/...` inside the `.msframe` package, or `builtin-logo:<key>`.
+ * `assets/...` inside the `.msframe` package. Legacy `builtin-logo:<key>` is accepted on import but skipped when solving.
  */
 source: string, frame: RectExpr, fit: string, opacity: number, visible: ExprValue, 
 /**

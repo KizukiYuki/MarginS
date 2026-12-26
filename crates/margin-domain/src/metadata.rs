@@ -1,5 +1,5 @@
-use ts_rs::TS;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// EXIF fields used by text variables. All fields are optional because many
 /// PNGs and exported JPEGs carry no camera metadata.

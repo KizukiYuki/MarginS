@@ -1,8 +1,8 @@
 //! JPG/PNG decoding, orientation correction and import metadata.
 
 use crate::exif_meta::{read_exif_metadata, read_exif_tiff_bytes};
-use crate::lanczos_resize;
 use crate::icc::{convert_rgba_to_srgb, is_srgb_profile};
+use crate::lanczos_resize;
 use crate::MediaError;
 use margin_domain::PhotoMetadata;
 use serde::{Deserialize, Serialize};
@@ -101,7 +101,10 @@ pub fn sniff_format(bytes: &[u8], path: Option<&Path>) -> Result<ImageFormat, Me
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         let brand = &bytes[8..12];
-        if matches!(brand, b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1") {
+        if matches!(
+            brand,
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1"
+        ) {
             return Ok(ImageFormat::Heic);
         }
     }
@@ -117,9 +120,9 @@ pub fn sniff_format(bytes: &[u8], path: Option<&Path>) -> Result<ImageFormat, Me
     };
     let hint = match ext.as_str() {
         "heic" | "heif" => {
-            return Err(MediaError::UnsupportedFormat(crate::heic::heif_extension_guidance(
-                "文件头无效或不是完整的 HEIC 容器",
-            )));
+            return Err(MediaError::UnsupportedFormat(
+                crate::heic::heif_extension_guidance("文件头无效或不是完整的 HEIC 容器"),
+            ));
         }
         "avif" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "raf" | "orf" | "rw2" | "gif"
         | "bmp" => {
@@ -141,7 +144,9 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<DecodedBytes, MediaError> {
 fn decode_bytes_inner(bytes: &[u8], path: Option<&Path>) -> Result<DecodedBytes, MediaError> {
     let format = sniff_format(bytes, path)?;
     let (metadata, orientation) = match format {
-        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Tiff | ImageFormat::Heic => read_exif_metadata(bytes),
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Tiff | ImageFormat::Heic => {
+            read_exif_metadata(bytes)
+        }
         ImageFormat::Webp => {
             let (meta, orientation, _) = read_webp_metadata(bytes);
             (meta, orientation)
@@ -210,7 +215,12 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<DecodedPhoto, MediaError> {
     let bytes =
         std::fs::read(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
     let mut decoded = decode_bytes_with_hint(&bytes, Some(path))?;
-    let png_bit_depth = if decoded.format == ImageFormat::Png && bytes.len() > 24 && &bytes[12..16] == b"IHDR" { Some(bytes[24]) } else { None };
+    let png_bit_depth =
+        if decoded.format == ImageFormat::Png && bytes.len() > 24 && &bytes[12..16] == b"IHDR" {
+            Some(bytes[24])
+        } else {
+            None
+        };
     if png_bit_depth == Some(16) {
         let w = "16-bit 源图当前按 8-bit 处理（导出可能有细微色带）".to_string();
         if !decoded.warnings.contains(&w) {
@@ -241,7 +251,11 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<DecodedPhoto, MediaError> {
         has_alpha: decoded.has_alpha,
         warnings: decoded.warnings,
         thumbnail_path: None,
-        source_bit_depth: if matches!(decoded.format, ImageFormat::Jpeg) { Some(8) } else { png_bit_depth },
+        source_bit_depth: if matches!(decoded.format, ImageFormat::Jpeg) {
+            Some(8)
+        } else {
+            png_bit_depth
+        },
     };
     Ok(DecodedPhoto {
         info,
@@ -479,8 +493,10 @@ pub fn decode_jpeg_proxy(
     max_edge: u32,
 ) -> Result<(PhotoInfo, Vec<u8>, u32, u32), MediaError> {
     let path = path.as_ref();
-    let meta = std::fs::metadata(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
-    let bytes = std::fs::read(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
     let is_jpeg = bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
     if !is_jpeg {
         let full = decode_file(path)?;
@@ -497,19 +513,22 @@ pub fn decode_jpeg_proxy(
         return Ok((full.info, proxy, pw, ph));
     }
 
-    use zune_jpeg::zune_core::options::{DecoderOptions, JpegScale};
     use zune_jpeg::zune_core::bytestream::ZCursor;
+    use zune_jpeg::zune_core::options::{DecoderOptions, JpegScale};
     use zune_jpeg::JpegDecoder;
 
     let (orig_w, orig_h) = {
         let mut hdr = JpegDecoder::new(ZCursor::new(&bytes));
-        hdr.decode_headers().map_err(|e| MediaError::Decode(format!("JPEG 头解析失败：{e}")))?;
+        hdr.decode_headers()
+            .map_err(|e| MediaError::Decode(format!("JPEG 头解析失败：{e}")))?;
         hdr.output_dimensions()
             .map(|(w, h)| (w as u32, h as u32))
             .ok_or_else(|| MediaError::Decode("JPEG 尺寸信息缺失".into()))?
     };
     let orig_long = orig_w.max(orig_h);
-    let scale_opt = if orig_long as f64 >= max_edge as f64 * 3.5 && (orig_w / 4).max(orig_h / 4) as f64 >= max_edge as f64 * 0.85 {
+    let scale_opt = if orig_long as f64 >= max_edge as f64 * 3.5
+        && (orig_w / 4).max(orig_h / 4) as f64 >= max_edge as f64 * 0.85
+    {
         Some(JpegScale::Quarter)
     } else if orig_long as f64 >= max_edge as f64 * 1.6 {
         Some(JpegScale::Half)
@@ -524,10 +543,16 @@ pub fn decode_jpeg_proxy(
         ),
         None => JpegDecoder::new(ZCursor::new(&bytes)),
     };
-    decoder.decode_headers().map_err(|e| MediaError::Decode(format!("JPEG 头解析失败：{e}")))?;
-    let (dw, dh) = decoder.output_dimensions().ok_or_else(|| MediaError::Decode("JPEG 缩放尺寸缺失".into()))?;
+    decoder
+        .decode_headers()
+        .map_err(|e| MediaError::Decode(format!("JPEG 头解析失败：{e}")))?;
+    let (dw, dh) = decoder
+        .output_dimensions()
+        .ok_or_else(|| MediaError::Decode("JPEG 缩放尺寸缺失".into()))?;
     let color_space = decoder.output_colorspace();
-    let raw = decoder.decode().map_err(|e| MediaError::Decode(format!("JPEG 解码失败：{e}")))?;
+    let raw = decoder
+        .decode()
+        .map_err(|e| MediaError::Decode(format!("JPEG 解码失败：{e}")))?;
     let pixel_count = dw * dh;
     let channels = raw.len() / pixel_count.max(1);
     let mut scaled_rgba = Vec::with_capacity(pixel_count * 4);
@@ -545,18 +570,48 @@ pub fn decode_jpeg_proxy(
         (4, _) => {
             scaled_rgba.extend_from_slice(&raw[..pixel_count * 4]);
         }
-        _ => return Err(MediaError::Decode(format!("不支持的 JPEG 通道数：{channels}"))),
+        _ => {
+            return Err(MediaError::Decode(format!(
+                "不支持的 JPEG 通道数：{channels}"
+            )))
+        }
     }
 
     let (metadata, orientation) = read_exif_metadata(&bytes);
     if orientation != 1 {
         let (rot, rw, rh) = apply_orientation(&scaled_rgba, dw as u32, dh as u32, orientation);
         scaled_rgba = rot;
-        let (fw, fh) = if orientation >= 5 { (orig_h, orig_w) } else { (orig_w, orig_h) };
-        return finish_proxy(path, &meta, bytes, scaled_rgba, rw, rh, fw, fh, metadata, max_edge);
+        let (fw, fh) = if orientation >= 5 {
+            (orig_h, orig_w)
+        } else {
+            (orig_w, orig_h)
+        };
+        return finish_proxy(
+            path,
+            &meta,
+            bytes,
+            scaled_rgba,
+            rw,
+            rh,
+            fw,
+            fh,
+            metadata,
+            max_edge,
+        );
     }
     let (fw, fh) = (orig_w, orig_h);
-    finish_proxy(path, &meta, bytes, scaled_rgba, dw as u32, dh as u32, fw, fh, metadata, max_edge)
+    finish_proxy(
+        path,
+        &meta,
+        bytes,
+        scaled_rgba,
+        dw as u32,
+        dh as u32,
+        fw,
+        fh,
+        metadata,
+        max_edge,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -575,7 +630,10 @@ fn finish_proxy(
     let long = full_w.max(full_h);
     let (pw, ph) = if long > max_edge {
         let s = max_edge as f64 / long as f64;
-        (((full_w as f64 * s).round() as u32).max(1), ((full_h as f64 * s).round() as u32).max(1))
+        (
+            ((full_w as f64 * s).round() as u32).max(1),
+            ((full_h as f64 * s).round() as u32).max(1),
+        )
     } else {
         (full_w, full_h)
     };
@@ -593,8 +651,17 @@ fn finish_proxy(
             }
         }
     }
-    let modified_ms = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("未命名")
+        .to_string();
     let info = PhotoInfo {
         path: path.to_string_lossy().to_string(),
         file_name,
@@ -643,14 +710,19 @@ mod proxy_tests {
             let n = (buf.len() / 4) as f64;
             let mut s = [0f64; 3];
             for px in buf.chunks_exact(4) {
-                s[0] += px[0] as f64; s[1] += px[1] as f64; s[2] += px[2] as f64;
+                s[0] += px[0] as f64;
+                s[1] += px[1] as f64;
+                s[2] += px[2] as f64;
             }
             (s[0] / n, s[1] / n, s[2] / n)
         };
         let m_proxy = mean(&proxy);
         let m_full = mean(&full.pixels);
         for c in 0..3 {
-            assert!(((m_proxy.0 as f64 - m_full.0 as f64).abs()).abs() < 1.5, "channel {c} means {m_proxy:?} vs {m_full:?}");
+            assert!(
+                ((m_proxy.0 as f64 - m_full.0 as f64).abs()).abs() < 1.5,
+                "channel {c} means {m_proxy:?} vs {m_full:?}"
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }

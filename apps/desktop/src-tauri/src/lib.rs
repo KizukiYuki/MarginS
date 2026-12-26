@@ -4,8 +4,8 @@
 mod clipboard;
 mod commands;
 mod export;
-mod import;
 mod image_assets;
+mod import;
 mod preview;
 mod state;
 mod templates;
@@ -34,7 +34,10 @@ pub fn run() {
                 && file_name.ends_with(".jpg")
                 && file_name[..32].chars().all(|c| c.is_ascii_hexdigit());
             if !valid {
-                return tauri::http::Response::builder().status(400).body(Vec::new()).unwrap();
+                return tauri::http::Response::builder()
+                    .status(400)
+                    .body(Vec::new())
+                    .unwrap();
             }
             let file_path = state.paths.thumb_cache_dir.join(file_name);
             match std::fs::read(file_path) {
@@ -44,7 +47,10 @@ pub fn run() {
                     .header("Cache-Control", "private, max-age=3600")
                     .body(bytes)
                     .unwrap(),
-                Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+                Err(_) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
             }
         })
         .setup(|app| {

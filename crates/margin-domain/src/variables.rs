@@ -1,15 +1,28 @@
 //! Placeholder variables for caption text.
 
-use ts_rs::TS;
 use crate::camera::camera_display;
 use crate::lens::lens_display;
 use crate::metadata::PhotoMetadata;
 use crate::template::MissingPolicy;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const SUPPORTED_VARIABLES: [&str; 15] = [
-    "camera", "make", "model", "lens", "lensRaw", "focal", "aperture", "shutter", "iso", "date",
-    "dateDot", "dateCompact", "year", "time", "author",
+    "camera",
+    "make",
+    "model",
+    "lens",
+    "lensRaw",
+    "focal",
+    "aperture",
+    "shutter",
+    "iso",
+    "date",
+    "dateDot",
+    "dateCompact",
+    "year",
+    "time",
+    "author",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -123,8 +136,15 @@ fn parse_exif_date(raw: &str) -> Option<(String, String, String, Option<String>)
     let time = if bytes.len() >= 16 && (bytes[10] == b' ' || bytes[10] == b'T') {
         let hh = &bytes[11..13];
         let mm = &bytes[14..16];
-        if hh.iter().all(|b| b.is_ascii_digit()) && mm.iter().all(|b| b.is_ascii_digit()) && bytes[13] == b':' {
-            Some(format!("{}:{}", String::from_utf8_lossy(hh), String::from_utf8_lossy(mm)))
+        if hh.iter().all(|b| b.is_ascii_digit())
+            && mm.iter().all(|b| b.is_ascii_digit())
+            && bytes[13] == b':'
+        {
+            Some(format!(
+                "{}:{}",
+                String::from_utf8_lossy(hh),
+                String::from_utf8_lossy(mm)
+            ))
         } else {
             None
         }
@@ -141,17 +161,28 @@ pub fn format_date(raw: &str) -> Option<String> {
 
 /// Resolve a single variable name to its display value. `None` means the field
 /// is missing for this photo/author.
-pub fn variable_value(
-    name: &str,
-    meta: &PhotoMetadata,
-    author: &str,
-) -> Option<String> {
+pub fn variable_value(name: &str, meta: &PhotoMetadata, author: &str) -> Option<String> {
     match name {
         "camera" => camera_display(meta),
-        "make" => meta.make.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
-        "model" => meta.model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        "make" => meta
+            .make
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        "model" => meta
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
         "lens" => lens_display(meta),
-        "lensRaw" => meta.lens.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        "lensRaw" => meta
+            .lens
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
         "focal" => meta.focal_length.filter(|v| *v > 0.0).map(format_focal),
         "aperture" => meta.f_number.filter(|v| *v > 0.0).map(format_aperture),
         "shutter" => meta
@@ -161,11 +192,18 @@ pub fn variable_value(
             .filter(|s| !s.is_empty()),
         "iso" => meta.iso.filter(|v| *v > 0).map(|v| format!("ISO {v}")),
         "date" | "dateDot" => meta.date_time_original.as_deref().and_then(format_date),
-        "dateCompact" => meta.date_time_original.as_deref().and_then(|s| {
-            parse_exif_date(s).map(|(y, m, d, _)| format!("{y}{m}{d}"))
-        }),
-        "year" => meta.date_time_original.as_deref().and_then(|s| parse_exif_date(s).map(|(y, _, _, _)| y)),
-        "time" => meta.date_time_original.as_deref().and_then(|s| parse_exif_date(s).and_then(|(_, _, _, t)| t)),
+        "dateCompact" => meta
+            .date_time_original
+            .as_deref()
+            .and_then(|s| parse_exif_date(s).map(|(y, m, d, _)| format!("{y}{m}{d}"))),
+        "year" => meta
+            .date_time_original
+            .as_deref()
+            .and_then(|s| parse_exif_date(s).map(|(y, _, _, _)| y)),
+        "time" => meta
+            .date_time_original
+            .as_deref()
+            .and_then(|s| parse_exif_date(s).and_then(|(_, _, _, t)| t)),
         "author" => {
             let a = author.trim();
             if a.is_empty() {
@@ -205,7 +243,11 @@ pub fn resolve_text(
                 let end = i + 1 + rel_end;
                 let name: String = chars[i + 1..end].iter().collect();
                 let trimmed = name.trim();
-                if !trimmed.is_empty() && trimmed.chars().all(|ch| ch.is_ascii_alphabetic() || ch == '_') {
+                if !trimmed.is_empty()
+                    && trimmed
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphabetic() || ch == '_')
+                {
                     if SUPPORTED_VARIABLES.contains(&trimmed) {
                         match variable_value(trimmed, meta, author) {
                             Some(v) => out.push_str(&v),
@@ -214,7 +256,8 @@ pub fn resolve_text(
                                     missing.push(trimmed.to_string());
                                 }
                                 if preview {
-                                    let placeholder = if policy.preview == "blank" { "" } else { "—" };
+                                    let placeholder =
+                                        if policy.preview == "blank" { "" } else { "—" };
                                     if !placeholder.is_empty() {
                                         used_placeholder = true;
                                     }
@@ -338,7 +381,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod d7_variable_tests {
     use super::*;
@@ -351,26 +393,65 @@ mod d7_variable_tests {
             ..Default::default()
         };
         let pol = MissingPolicy::default();
-        assert_eq!(variable_value("lens", &meta, "").as_deref(), Some("Meike 35mm F1.8"));
-        assert_eq!(variable_value("lensRaw", &meta, "").as_deref(), Some("MEKE FE 35mm F1.8 STM PRO"));
-        assert_eq!(variable_value("date", &meta, "").as_deref(), Some("2026.12.25"));
-        assert_eq!(variable_value("dateDot", &meta, "").as_deref(), Some("2026.12.25"));
-        assert_eq!(variable_value("dateCompact", &meta, "").as_deref(), Some("20261225"));
+        assert_eq!(
+            variable_value("lens", &meta, "").as_deref(),
+            Some("Meike 35mm F1.8")
+        );
+        assert_eq!(
+            variable_value("lensRaw", &meta, "").as_deref(),
+            Some("MEKE FE 35mm F1.8 STM PRO")
+        );
+        assert_eq!(
+            variable_value("date", &meta, "").as_deref(),
+            Some("2026.12.25")
+        );
+        assert_eq!(
+            variable_value("dateDot", &meta, "").as_deref(),
+            Some("2026.12.25")
+        );
+        assert_eq!(
+            variable_value("dateCompact", &meta, "").as_deref(),
+            Some("20261225")
+        );
         assert_eq!(variable_value("year", &meta, "").as_deref(), Some("2026"));
         assert_eq!(variable_value("time", &meta, "").as_deref(), Some("09:05"));
-        let r = resolve_text("{lens} / {lensRaw} / {dateCompact} {time}", &meta, "", true, &pol);
-        assert_eq!(r.text, "Meike 35mm F1.8 / MEKE FE 35mm F1.8 STM PRO / 20261225 09:05");
+        let r = resolve_text(
+            "{lens} / {lensRaw} / {dateCompact} {time}",
+            &meta,
+            "",
+            true,
+            &pol,
+        );
+        assert_eq!(
+            r.text,
+            "Meike 35mm F1.8 / MEKE FE 35mm F1.8 STM PRO / 20261225 09:05"
+        );
         assert!(r.unknown.is_empty());
 
         let mut override_meta = meta.clone();
         override_meta.lens_override = Some("我的挂机头".into());
-        assert_eq!(variable_value("lens", &override_meta, "").as_deref(), Some("我的挂机头"));
-        assert_eq!(variable_value("lensRaw", &override_meta, "").as_deref(), Some("MEKE FE 35mm F1.8 STM PRO"));
+        assert_eq!(
+            variable_value("lens", &override_meta, "").as_deref(),
+            Some("我的挂机头")
+        );
+        assert_eq!(
+            variable_value("lensRaw", &override_meta, "").as_deref(),
+            Some("MEKE FE 35mm F1.8 STM PRO")
+        );
 
-        let bad = PhotoMetadata { date_time_original: Some("２０２６年十二月".into()), ..Default::default() };
+        let bad = PhotoMetadata {
+            date_time_original: Some("２０２６年十二月".into()),
+            ..Default::default()
+        };
         assert!(variable_value("dateCompact", &bad, "").is_none());
         assert!(variable_value("date", &bad, "").is_none());
         let policy = MissingPolicy::default();
-        let _ = resolve_text("{date} {dateCompact} {year} {time} {lens}", &bad, "", true, &policy);
+        let _ = resolve_text(
+            "{date} {dateCompact} {year} {time} {lens}",
+            &bad,
+            "",
+            true,
+            &policy,
+        );
     }
 }

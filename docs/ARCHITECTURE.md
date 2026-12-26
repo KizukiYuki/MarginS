@@ -143,7 +143,7 @@
 ## 9. 模板格式与安全（schema v1 / v2）
 
 - 详细规范见 `docs/模板格式.md` 与 `templates/*/template.json`。内置模板共 5 款：原 3 款（`margins.frame/1`）+ `mat-card`、`film-line`（`margins.frame/2`）。
-- 含 `image` 或 `shape` 图层时模板必须声明 `schema: "margins.frame/2"`；`Template::from_value` 预检未知图层类型返回 `TemplateError::UnsupportedLayer`（友好提示升级应用），旧应用读 v2 报不支持 schema。`image.source` 只允许 `assets/<file>.png|jpg|jpeg` 或 `builtin-logo:<key>`，禁止外部路径或 URL。
+- 含 `image` 或 `shape` 图层时模板必须声明 `schema: "margins.frame/2"`；`Template::from_value` 预检未知图层类型返回 `TemplateError::UnsupportedLayer`（友好提示升级应用），旧应用读 v2 报不支持 schema。`image.source` 新模板使用包内 `assets/<file>.png|jpg|jpeg`（历史 `builtin-logo:<key>` 仅保留导入语法兼容，求解时跳过该图层并产生 `removedBuiltinLogo` 警告），禁止外部路径或 URL。
 - `margin-io::load_msframe` 对 ZIP 逐条目校验名称与声明大小（包体 ≤16 MB、条目 ≤48、解压总量 ≤32 MB、`assets/` 仅平铺 PNG/JPEG、单张 ≤10 MB 且头校验单边 ≤4096 px、总像素预算 ≤64 MP、魔数与扩展名双重匹配、拒绝 SVG/脚本），并检查所有 `image` 引用的 `assets/...` 均真实在包内；`template.json` 解析后执行 `validate_template_deep` 试算。用户模板重打包（另存/重命名/导入）使用 `pack_msframe_with_assets` 保留全部 `assets`。
 - 运行时贴图像素解析在 Tauri `image_assets.rs`：包内 `assets/...` 从 `.msframe` 读取并经 `margin_media::decode_bytes` 解码（按模板与包 mtime 缓存于预览 worker），与自定义水印位图合成 `image_bitmaps` 传入 `RenderInput`；自定义水印由 `set_custom_logo` 命令读入用户图片、缩至长边 ≤1024、剥离 EXIF 后原子写为 `data_dir/assets/custom-logo.png`（mtime 缓存），设置页可换可删。
 - 渲染器不执行任何脚本；表达式解析器不提供条件、字符串、赋值或外部访问。

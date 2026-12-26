@@ -8,19 +8,33 @@
 
 use margin_domain::{builtin_template, solve_scene, SceneRequest, SourceSize, TextOverrides};
 use margin_media::{decode_file, lanczos_resize};
-use margin_render::{encode_preview_jpeg, enumerate_system_fonts, fit_preview_size, RenderInput, SceneRenderer, SourceBitmap};
+use margin_render::{
+    encode_preview_jpeg, enumerate_system_fonts, fit_preview_size, RenderInput, SceneRenderer,
+    SourceBitmap,
+};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let input = args.get(1).map(String::as_str).unwrap_or(r"C:\Users\Kizuki\Desktop\_DSC8663.jpg");
+    let input = args
+        .get(1)
+        .map(String::as_str)
+        .unwrap_or(r"C:\Users\Kizuki\Desktop\_DSC8663.jpg");
     let template_id = args.get(2).map(String::as_str).unwrap_or("blur-frame");
     let frames: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(100);
 
     let t = std::time::Instant::now();
     let catalog = enumerate_system_fonts();
-    println!("fonts={} in {:.0} ms", catalog.len(), t.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "fonts={} in {:.0} ms",
+        catalog.len(),
+        t.elapsed().as_secs_f64() * 1000.0
+    );
     let mut renderer = SceneRenderer::new(catalog).expect("gpu init");
-    println!("gpu={} ({:?})", renderer.gpu_info().name, renderer.gpu_info().device_type);
+    println!(
+        "gpu={} ({:?})",
+        renderer.gpu_info().name,
+        renderer.gpu_info().device_type
+    );
 
     let t = std::time::Instant::now();
     let decoded = decode_file(input).expect("decode input");
@@ -35,7 +49,10 @@ fn main() {
     let long = w.max(h);
     let (pw, ph) = if long > 2048 {
         let s = 2048.0 / long as f64;
-        (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
+        (
+            ((w as f64 * s).round() as u32).max(1),
+            ((h as f64 * s).round() as u32).max(1),
+        )
     } else {
         (w, h)
     };
@@ -45,7 +62,12 @@ fn main() {
     } else {
         lanczos_resize(&decoded.pixels, w, h, pw, ph).expect("proxy")
     };
-    println!("proxy {}x{} in {:.0} ms", pw, ph, t.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "proxy {}x{} in {:.0} ms",
+        pw,
+        ph,
+        t.elapsed().as_secs_f64() * 1000.0
+    );
 
     let author = "©Kizuki";
     let mut durations = Vec::with_capacity(frames);
@@ -67,12 +89,14 @@ fn main() {
             text: TextOverrides::default(),
             author: author.into(),
             metadata: decoded.info.metadata.clone(),
-            source: SourceSize { width: w, height: h },
+            source: SourceSize {
+                width: w,
+                height: h,
+            },
             composition: Default::default(),
             preview: true,
             max_dimension: Some(200_000),
             text_layers: Default::default(),
-            brand_logo: None,
             custom_logo: None,
         };
         let layout = solve_scene(&req).expect("solve");
@@ -82,7 +106,11 @@ fn main() {
             .render(RenderInput {
                 layout: &layout,
                 source_size: req.source.clone(),
-                source: SourceBitmap { pixels: &proxy, width: pw, height: ph },
+                source: SourceBitmap {
+                    pixels: &proxy,
+                    width: pw,
+                    height: ph,
+                },
                 target_width: tw,
                 target_height: th,
                 cover_bitmap: None,
@@ -90,7 +118,9 @@ fn main() {
                 image_bitmaps: None,
             })
             .expect("render");
-        let png_mode = std::env::var_os("MARGINS_BENCH_ENCODE").map(|v| v != "jpeg").unwrap_or(true);
+        let png_mode = std::env::var_os("MARGINS_BENCH_ENCODE")
+            .map(|v| v != "jpeg")
+            .unwrap_or(true);
         let jpeg = if png_mode {
             margin_render::encode::encode_export_with_quality(
                 &out.rgba,
@@ -108,7 +138,11 @@ fn main() {
         text_times.push(out.text_raster_ms);
         backdrop_times.push(out.timings.backdrop_ms);
         if i == 0 {
-            println!("target {tw}x{th} jpeg={} bytes gpu={:?}", jpeg.len(), out.timings);
+            println!(
+                "target {tw}x{th} jpeg={} bytes gpu={:?}",
+                jpeg.len(),
+                out.timings
+            );
         }
     }
 

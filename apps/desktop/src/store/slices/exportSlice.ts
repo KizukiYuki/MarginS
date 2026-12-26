@@ -51,6 +51,7 @@ import {
 import {
   resolveExportScopePhotos,
 } from "../../lib/workflow";
+import { pickCustomLogoStyle } from "../../lib/logoStyle";
 import {
   nextZoomView,
 } from "../../lib/zoom";
@@ -339,7 +340,7 @@ export function createExportSlice(deps: SliceDeps): Pick<AppState, "openExportPa
         exportDirStrategy: ex.dirStrategy,
         exportSubdirName: ex.subdirName,
         exportDir: ex.dirStrategy === "fixed" && ex.fixedDir ? ex.fixedDir : s.exportDir,
-        ...(preset.logoStyle ? preset.logoStyle : {}),
+        ...(preset.logoStyle ? pickCustomLogoStyle(preset.logoStyle) : {}),
         layerTextStyles: {},
         activeTextLayerId: null,
         activePresetId: id,
@@ -389,11 +390,6 @@ export function createExportSlice(deps: SliceDeps): Pick<AppState, "openExportPa
         },
         export: sizingCfg,
         logoStyle: {
-          brandLogoEnabled: s.brandLogoEnabled,
-          brandLogoPosition: s.brandLogoPosition,
-          brandLogoSize: s.brandLogoSize,
-          brandLogoOpacity: s.brandLogoOpacity,
-          brandLogoTint: s.brandLogoTint,
           customLogoEnabled: s.customLogoEnabled,
           customLogoPosition: s.customLogoPosition,
           customLogoSize: s.customLogoSize,

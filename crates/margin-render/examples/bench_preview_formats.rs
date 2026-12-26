@@ -2,9 +2,13 @@
 //! return at 991x720 and 1920x1080. Measures encode, decode, payload size and
 //! mean absolute pixel error vs the unencoded rendered RGBA.
 
-use margin_domain::{builtin_template, solve_scene, PhotoMetadata, SceneRequest, SourceSize, TextOverrides};
+use margin_domain::{
+    builtin_template, solve_scene, PhotoMetadata, SceneRequest, SourceSize, TextOverrides,
+};
 use margin_media::{decode_bytes, decode_file, lanczos_resize};
-use margin_render::{encode_preview_jpeg, enumerate_system_fonts, RenderInput, SceneRenderer, SourceBitmap};
+use margin_render::{
+    encode_preview_jpeg, enumerate_system_fonts, RenderInput, SceneRenderer, SourceBitmap,
+};
 
 fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
     let mut sum = 0f64;
@@ -17,7 +21,9 @@ fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
 }
 
 fn main() {
-    let input = std::env::args().nth(1).unwrap_or_else(|| "test-output/input6000.jpg".into());
+    let input = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "test-output/input6000.jpg".into());
     let catalog = enumerate_system_fonts();
     let mut renderer = SceneRenderer::new(catalog).expect("gpu");
     let decoded = decode_file(&input).expect("decode");
@@ -39,25 +45,33 @@ fn main() {
                 text: TextOverrides::default(),
                 author: "©Bench".into(),
                 metadata: PhotoMetadata::default(),
-                source: SourceSize { width: w, height: h },
+                source: SourceSize {
+                    width: w,
+                    height: h,
+                },
                 composition: Default::default(),
                 preview: true,
                 max_dimension: None,
                 text_layers: Default::default(),
-                brand_logo: None,
                 custom_logo: None,
             };
             let layout = solve_scene(&req).unwrap();
-            let out = renderer.render(RenderInput {
-                layout: &layout,
-                source_size: req.source.clone(),
-                source: SourceBitmap { pixels: &proxy, width: pw, height: ph },
-                target_width: tw,
-                target_height: th,
-                cover_bitmap: None,
-                preview: true,
-                image_bitmaps: None,
-            }).unwrap();
+            let out = renderer
+                .render(RenderInput {
+                    layout: &layout,
+                    source_size: req.source.clone(),
+                    source: SourceBitmap {
+                        pixels: &proxy,
+                        width: pw,
+                        height: ph,
+                    },
+                    target_width: tw,
+                    target_height: th,
+                    cover_bitmap: None,
+                    preview: true,
+                    image_bitmaps: None,
+                })
+                .unwrap();
             if i == 29 {
                 warm_rgba = out.rgba;
             }

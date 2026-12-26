@@ -102,7 +102,15 @@ pub fn render_photo_crop_pixels(
 ) -> Result<Vec<u8>, MediaError> {
     let Some(q) = cover.quad_src else {
         return resize_cover_crop(
-            pixels, w, h, cover.src_x, cover.src_y, cover.src_w, cover.src_h, dst_w, dst_h,
+            pixels,
+            w,
+            h,
+            cover.src_x,
+            cover.src_y,
+            cover.src_w,
+            cover.src_h,
+            dst_w,
+            dst_h,
         );
     };
     check_rgba(pixels, w, h)?;
@@ -112,66 +120,68 @@ pub fn render_photo_crop_pixels(
     let row_bytes = dst_w as usize * 4;
     let mut out = vec![0u8; dst_h as usize * row_bytes];
     let (wf, hf) = (w as i64 - 1, h as i64 - 1);
-    out.par_chunks_mut(row_bytes).enumerate().for_each(|(y, row)| {
-        let v = (y as f32 + 0.5) / dst_h as f32;
-        for x in 0..dst_w {
-            let u = (x as f32 + 0.5) / dst_w as f32;
-            let top_x = (1.0 - u) * q[0][0] as f32 + u * q[1][0] as f32;
-            let top_y = (1.0 - u) * q[0][1] as f32 + u * q[1][1] as f32;
-            let bot_x = (1.0 - u) * q[3][0] as f32 + u * q[2][0] as f32;
-            let bot_y = (1.0 - u) * q[3][1] as f32 + u * q[2][1] as f32;
-            let fx = ((1.0 - v) * top_x + v * bot_x) - 0.5;
-            let fy = ((1.0 - v) * top_y + v * bot_y) - 0.5;
+    out.par_chunks_mut(row_bytes)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let v = (y as f32 + 0.5) / dst_h as f32;
+            for x in 0..dst_w {
+                let u = (x as f32 + 0.5) / dst_w as f32;
+                let top_x = (1.0 - u) * q[0][0] as f32 + u * q[1][0] as f32;
+                let top_y = (1.0 - u) * q[0][1] as f32 + u * q[1][1] as f32;
+                let bot_x = (1.0 - u) * q[3][0] as f32 + u * q[2][0] as f32;
+                let bot_y = (1.0 - u) * q[3][1] as f32 + u * q[2][1] as f32;
+                let fx = ((1.0 - v) * top_x + v * bot_x) - 0.5;
+                let fy = ((1.0 - v) * top_y + v * bot_y) - 0.5;
 
-            let ix0 = fx.floor() as i64;
-            let iy0 = fy.floor() as i64;
-            let tx = fx - ix0 as f32;
-            let ty = fy - iy0 as f32;
-            let wx = [
-                catmull_rom_weight(tx + 1.0),
-                catmull_rom_weight(tx),
-                catmull_rom_weight(tx - 1.0),
-                catmull_rom_weight(tx - 2.0),
-            ];
-            let wy = [
-                catmull_rom_weight(ty + 1.0),
-                catmull_rom_weight(ty),
-                catmull_rom_weight(ty - 1.0),
-                catmull_rom_weight(ty - 2.0),
-            ];
-            let cols = [
-                (ix0 - 1).clamp(0, wf) as usize,
-                ix0.clamp(0, wf) as usize,
-                (ix0 + 1).clamp(0, wf) as usize,
-                (ix0 + 2).clamp(0, wf) as usize,
-            ];
-            let mut pr = 0.0f32;
-            let mut pg = 0.0f32;
-            let mut pb = 0.0f32;
-            let mut pa = 0.0f32;
-            for j in 0..4usize {
-                let iy = (iy0 - 1 + j as i64).clamp(0, hf) as usize;
-                let row_base = iy * w as usize;
-                let wj = wy[j];
-                for i in 0..4usize {
-                    let wt = wx[i] * wj;
-                    let off = (row_base + cols[i]) * 4;
-                    let a = pixels[off + 3] as f32 * (wt * (1.0 / 255.0));
-                    pr += pixels[off] as f32 * a;
-                    pg += pixels[off + 1] as f32 * a;
-                    pb += pixels[off + 2] as f32 * a;
-                    pa += a;
+                let ix0 = fx.floor() as i64;
+                let iy0 = fy.floor() as i64;
+                let tx = fx - ix0 as f32;
+                let ty = fy - iy0 as f32;
+                let wx = [
+                    catmull_rom_weight(tx + 1.0),
+                    catmull_rom_weight(tx),
+                    catmull_rom_weight(tx - 1.0),
+                    catmull_rom_weight(tx - 2.0),
+                ];
+                let wy = [
+                    catmull_rom_weight(ty + 1.0),
+                    catmull_rom_weight(ty),
+                    catmull_rom_weight(ty - 1.0),
+                    catmull_rom_weight(ty - 2.0),
+                ];
+                let cols = [
+                    (ix0 - 1).clamp(0, wf) as usize,
+                    ix0.clamp(0, wf) as usize,
+                    (ix0 + 1).clamp(0, wf) as usize,
+                    (ix0 + 2).clamp(0, wf) as usize,
+                ];
+                let mut pr = 0.0f32;
+                let mut pg = 0.0f32;
+                let mut pb = 0.0f32;
+                let mut pa = 0.0f32;
+                for j in 0..4usize {
+                    let iy = (iy0 - 1 + j as i64).clamp(0, hf) as usize;
+                    let row_base = iy * w as usize;
+                    let wj = wy[j];
+                    for i in 0..4usize {
+                        let wt = wx[i] * wj;
+                        let off = (row_base + cols[i]) * 4;
+                        let a = pixels[off + 3] as f32 * (wt * (1.0 / 255.0));
+                        pr += pixels[off] as f32 * a;
+                        pg += pixels[off + 1] as f32 * a;
+                        pb += pixels[off + 2] as f32 * a;
+                        pa += a;
+                    }
                 }
+                let pa_c = pa.clamp(0.0, 1.0);
+                let inv_pa = if pa > 1e-5 { 1.0 / pa } else { 0.0 };
+                let idx = x as usize * 4;
+                row[idx] = (pr * inv_pa).clamp(0.0, 255.0) as u8;
+                row[idx + 1] = (pg * inv_pa).clamp(0.0, 255.0) as u8;
+                row[idx + 2] = (pb * inv_pa).clamp(0.0, 255.0) as u8;
+                row[idx + 3] = (pa_c * 255.0) as u8;
             }
-            let pa_c = pa.clamp(0.0, 1.0);
-            let inv_pa = if pa > 1e-5 { 1.0 / pa } else { 0.0 };
-            let idx = x as usize * 4;
-            row[idx] = (pr * inv_pa).clamp(0.0, 255.0) as u8;
-            row[idx + 1] = (pg * inv_pa).clamp(0.0, 255.0) as u8;
-            row[idx + 2] = (pb * inv_pa).clamp(0.0, 255.0) as u8;
-            row[idx + 3] = (pa_c * 255.0) as u8;
-        }
-    });
+        });
     Ok(out)
 }
 
@@ -290,14 +300,30 @@ mod crop_tests {
                 let i = ((y * w + x) * 4) as usize;
                 let red = x < 120 && y > 90 && y < 210;
                 let blue = x >= 280 && y > 90 && y < 210;
-                src[i] = if red { 255 } else if blue { 10 } else { 40 };
+                src[i] = if red {
+                    255
+                } else if blue {
+                    10
+                } else {
+                    40
+                };
                 src[i + 1] = 40;
-                src[i + 2] = if blue { 255 } else if red { 20 } else { 40 };
+                src[i + 2] = if blue {
+                    255
+                } else if red {
+                    20
+                } else {
+                    40
+                };
                 src[i + 3] = 255;
             }
         }
         // 90° clockwise: left half moves to the top, right half to the bottom.
-        let comp = Composition { angle: 90.0, crop_ratio: Some(1.0), ..Default::default() };
+        let comp = Composition {
+            angle: 90.0,
+            crop_ratio: Some(1.0),
+            ..Default::default()
+        };
         let cov = cover_transform(w as f64, h as f64, w as f64, h as f64, &comp);
         let out = render_photo_crop_pixels(&src, w, h, &cov, 100, 100).unwrap();
         let mean_r = |y0: u32, y1: u32| -> f64 {
@@ -309,9 +335,15 @@ mod crop_tests {
             }
             s / ((y1 - y0) as f64 * 100.0)
         };
-        assert!(mean_r(5, 30) > mean_r(70, 95) + 50.0, "top should hold the rotated left red marker");
+        assert!(
+            mean_r(5, 30) > mean_r(70, 95) + 50.0,
+            "top should hold the rotated left red marker"
+        );
         for px in out.chunks_exact(4) {
-            assert_eq!(px[3], 255, "inscribed crop must never sample transparent corners");
+            assert_eq!(
+                px[3], 255,
+                "inscribed crop must never sample transparent corners"
+            );
         }
     }
 }

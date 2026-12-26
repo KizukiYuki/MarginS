@@ -140,7 +140,11 @@ pub fn read_clipboard_image_sync(state: &AppState) -> Result<margin_media::Photo
             .map_err(|e| format!("写入粘贴临时文件失败：{e}"))?;
     }
     let path_str = file_path.to_string_lossy().to_string();
-    let outcome = import::import_blocking(vec![path_str.clone()], state.photos.clone(), &state.paths.thumb_cache_dir);
+    let outcome = import::import_blocking(
+        vec![path_str.clone()],
+        state.photos.clone(),
+        &state.paths.thumb_cache_dir,
+    );
     if let Some(info) = outcome.imported.into_iter().next() {
         Ok(info)
     } else {
@@ -155,7 +159,6 @@ pub fn read_clipboard_image_sync(state: &AppState) -> Result<margin_media::Photo
     }
 }
 
-
 #[cfg(test)]
 mod real_clipboard_tests {
     use super::*;
@@ -165,16 +168,24 @@ mod real_clipboard_tests {
     fn os_clipboard_write_and_read_image_roundtrip() {
         let mut cb = Clipboard::new().expect("open OS clipboard");
         let pixels = vec![
-            255, 10, 20, 255,   0, 200, 30, 255,
-            40, 50, 220, 255,   250, 250, 60, 255,
+            255, 10, 20, 255, 0, 200, 30, 255, 40, 50, 220, 255, 250, 250, 60, 255,
         ];
-        cb.set_image(ImageData { width: 2, height: 2, bytes: Cow::Borrowed(&pixels) }).expect("set image");
+        cb.set_image(ImageData {
+            width: 2,
+            height: 2,
+            bytes: Cow::Borrowed(&pixels),
+        })
+        .expect("set image");
         // Give clipboard owner a moment on Windows message loop.
         std::thread::sleep(std::time::Duration::from_millis(120));
         let mut cb2 = Clipboard::new().expect("open second clipboard handle");
         let read = cb2.get_image().expect("read back image");
         assert_eq!((read.width, read.height), (2, 2));
         assert_eq!(read.bytes.len(), 16);
-        assert!((read.bytes[0] as i32 - 255).abs() < 4 && (read.bytes[5] as i32 - 200).abs() < 4, "unexpected readback RGBA {:?}", &read.bytes[..8]);
+        assert!(
+            (read.bytes[0] as i32 - 255).abs() < 4 && (read.bytes[5] as i32 - 200).abs() < 4,
+            "unexpected readback RGBA {:?}",
+            &read.bytes[..8]
+        );
     }
 }

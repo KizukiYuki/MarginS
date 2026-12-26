@@ -166,7 +166,12 @@ pub fn encode_export_with_quality(
     }
 }
 
-fn encode_webp_lossy(rgba: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, RenderError> {
+fn encode_webp_lossy(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+) -> Result<Vec<u8>, RenderError> {
     let mut out = Vec::new();
     {
         let mut encoder = image_webp::WebPEncoder::new(&mut out);
@@ -226,7 +231,12 @@ mod icc_tests {
         let mut found_iccp = false;
         let mut found_srgb = false;
         while pos + 8 <= png_bytes.len() {
-            let len = u32::from_be_bytes([png_bytes[pos], png_bytes[pos + 1], png_bytes[pos + 2], png_bytes[pos + 3]]) as usize;
+            let len = u32::from_be_bytes([
+                png_bytes[pos],
+                png_bytes[pos + 1],
+                png_bytes[pos + 2],
+                png_bytes[pos + 3],
+            ]) as usize;
             let ty = &png_bytes[pos + 4..pos + 8];
             if ty == b"sRGB" {
                 found_srgb = true;

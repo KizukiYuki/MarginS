@@ -177,11 +177,6 @@ export function emptySettings(): PersistedSettings {
     onboardingVersion: 0,
     onboardingDismissed: false,
     shortcuts: {},
-    brandLogoEnabled: false,
-    brandLogoPosition: "topLeft",
-    brandLogoSize: 0.032,
-    brandLogoOpacity: 0.85,
-    brandLogoTint: "auto",
     customLogoEnabled: false,
     customLogoPosition: "bottomRight",
     customLogoSize: 0.035,
@@ -222,11 +217,6 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
     onboardingVersion,
     onboardingDismissed: Boolean(r.onboardingDismissed),
     shortcuts: sanitizeShortcutOverrides(r.shortcuts),
-    brandLogoEnabled: Boolean(r.brandLogoEnabled),
-    brandLogoPosition: typeof r.brandLogoPosition === "string" ? r.brandLogoPosition : "topLeft",
-    brandLogoSize: typeof r.brandLogoSize === "number" ? Math.min(0.12, Math.max(0.01, r.brandLogoSize)) : 0.032,
-    brandLogoOpacity: clamp01(r.brandLogoOpacity, 0.85),
-    brandLogoTint: typeof r.brandLogoTint === "string" ? r.brandLogoTint : "auto",
     customLogoEnabled: Boolean(r.customLogoEnabled),
     customLogoPosition: typeof r.customLogoPosition === "string" ? r.customLogoPosition : "bottomRight",
     customLogoSize: typeof r.customLogoSize === "number" ? Math.min(0.2, Math.max(0.01, r.customLogoSize)) : 0.035,
@@ -370,9 +360,6 @@ export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: bo
     params: { ...state.params },
     text: textSynth.text,
     ...(textSynth.textLayers ? { textLayers: textSynth.textLayers } : {}),
-    ...(state.brandLogoEnabled
-      ? { brandLogo: { enabled: true, position: state.brandLogoPosition, sizeRatio: state.brandLogoSize, opacity: state.brandLogoOpacity, tint: state.brandLogoTint } }
-      : {}),
     ...(state.customLogoEnabled && state.customLogoInfo
       ? { customLogo: { enabled: true, position: state.customLogoPosition, sizeRatio: state.customLogoSize, opacity: state.customLogoOpacity, tint: state.customLogoTint === "none" ? null : state.customLogoTint, aspect: state.customLogoInfo.aspect } }
       : {}),
@@ -413,11 +400,6 @@ export function buildSettingsPayload(s: AppState): PersistedSettings {
     uiScale: clampUiScale(s.uiScale),
     uiFontScale: s.uiFontScale,
     reduceMotion: s.reduceMotion,
-    brandLogoEnabled: s.brandLogoEnabled,
-    brandLogoPosition: s.brandLogoPosition,
-    brandLogoSize: s.brandLogoSize,
-    brandLogoOpacity: s.brandLogoOpacity,
-    brandLogoTint: s.brandLogoTint,
     customLogoEnabled: s.customLogoEnabled,
     customLogoPosition: s.customLogoPosition,
     customLogoSize: s.customLogoSize,
@@ -633,11 +615,6 @@ export interface AppState {
   flaggedPaths: string[];
   selectedPaths: string[];
   anchorPath: string | null;
-  brandLogoEnabled: boolean;
-  brandLogoPosition: string;
-  brandLogoSize: number;
-  brandLogoOpacity: number;
-  brandLogoTint: string;
   customLogoEnabled: boolean;
   customLogoPosition: string;
   customLogoSize: number;
@@ -1062,11 +1039,6 @@ export const useAppStore = create<AppState>((set, get) => {
     flaggedPaths: [],
     selectedPaths: [],
     anchorPath: null,
-    brandLogoEnabled: false,
-    brandLogoPosition: "topLeft",
-    brandLogoSize: 0.032,
-    brandLogoOpacity: 0.85,
-    brandLogoTint: "auto",
     customLogoEnabled: false,
     customLogoPosition: "bottomRight",
     customLogoSize: 0.035,
@@ -1260,11 +1232,6 @@ export const useAppStore = create<AppState>((set, get) => {
           preserveCopyright: settings.preserveCopyright,
           cameraAliases: settings.cameraAliases,
           lensAliases: settings.lensAliases,
-          brandLogoEnabled: settings.brandLogoEnabled,
-          brandLogoPosition: settings.brandLogoPosition,
-          brandLogoSize: settings.brandLogoSize,
-          brandLogoOpacity: settings.brandLogoOpacity,
-          brandLogoTint: settings.brandLogoTint,
           customLogoEnabled: settings.customLogoEnabled && Boolean(customLogoInfo),
           customLogoPosition: settings.customLogoPosition,
           customLogoSize: settings.customLogoSize,

@@ -51,6 +51,7 @@ import {
 import {
   resolveExportScopePhotos,
 } from "../../lib/workflow";
+import { pickCustomLogoStyle } from "../../lib/logoStyle";
 import {
   nextZoomView,
 } from "../../lib/zoom";
@@ -202,7 +203,7 @@ export function createSettingsSlice(deps: SliceDeps): Pick<AppState, "setConfirm
     },
 
     setLogoStyle(patch) {
-      set({ ...patch });
+      set(pickCustomLogoStyle(patch));
     },
 
     async applyCustomLogoFile(path) {

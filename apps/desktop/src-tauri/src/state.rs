@@ -167,7 +167,10 @@ impl AppState {
                 );
             });
 
-        let image_assets = crate::image_assets::ImageAssetContext::new(paths.data_dir.clone(), paths.templates_dir.clone());
+        let image_assets = crate::image_assets::ImageAssetContext::new(
+            paths.data_dir.clone(),
+            paths.templates_dir.clone(),
+        );
         let (tx, rx) = std::sync::mpsc::channel::<PreviewJob>();
         let (pf_tx, pf_rx) = std::sync::mpsc::sync_channel::<(u64, Vec<String>)>(2);
         let cache = preview::new_shared_cache();
@@ -182,7 +185,15 @@ impl AppState {
             let _ = std::thread::Builder::new()
                 .name("margins-preview".into())
                 .spawn(move || {
-                    preview::worker_loop(rx, fonts, gpu_ready, latest, cache_w, pf_sender, image_ctx_w);
+                    preview::worker_loop(
+                        rx,
+                        fonts,
+                        gpu_ready,
+                        latest,
+                        cache_w,
+                        pf_sender,
+                        image_ctx_w,
+                    );
                 });
             let latest_pf = preview_latest.clone();
             let _ = std::thread::Builder::new()

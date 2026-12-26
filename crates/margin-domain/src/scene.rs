@@ -3,17 +3,18 @@
 //! `margin-domain` has no GPU or window dependency. Preview and export both
 //! solve the same `SceneRequest`; only the rasterization scale differs.
 
-use ts_rs::TS;
 use crate::expr::{parse, ExprError};
+use crate::metadata::PhotoMetadata;
 use crate::template::{
-    parse_color, AutoFitSpec, ExprValue, FontSpec, LayerSpec, MissingPolicy, Template, TemplateError,
+    parse_color, AutoFitSpec, ExprValue, FontSpec, LayerSpec, MissingPolicy, Template,
+    TemplateError,
 };
 use crate::variables::{resolve_text, ResolvedText};
-use crate::metadata::PhotoMetadata;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;
+use ts_rs::TS;
 
 pub const DEFAULT_MAX_DIMENSION: u32 = 16384;
 
@@ -224,39 +225,6 @@ fn default_logo_position() -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
-pub struct BrandLogoRequest {
-    #[serde(default = "default_true_bool")]
-    pub enabled: bool,
-    #[serde(default = "default_logo_position")]
-    pub position: String,
-    #[serde(default = "default_logo_size_ratio")]
-    pub size_ratio: f64,
-    #[serde(default = "default_logo_opacity")]
-    pub opacity: f64,
-    /// `#RRGGBB` or `None`/`"auto"` for background-contrast auto monochrome.
-    #[serde(default = "default_auto_tint")]
-    pub tint: Option<String>,
-}
-
-fn default_auto_tint() -> Option<String> {
-    Some("auto".into())
-}
-
-impl Default for BrandLogoRequest {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            position: default_logo_position(),
-            size_ratio: default_logo_size_ratio(),
-            opacity: default_logo_opacity(),
-            tint: default_auto_tint(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct CustomLogoRequest {
     #[serde(default = "default_true_bool")]
     pub enabled: bool,
@@ -320,7 +288,11 @@ fn grid_frame(pos: &str, w: f64, h: f64, cw: f64, ch: f64) -> RectF {
 fn auto_tint_hex(bg: &str) -> String {
     let [r, g, b, _] = parse_color(bg).unwrap_or([128, 128, 128, 255]);
     let luma = 0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64;
-    if luma > 145.0 { "#1C1917".into() } else { "#FAFAF9".into() }
+    if luma > 145.0 {
+        "#1C1917".into()
+    } else {
+        "#FAFAF9".into()
+    }
 }
 
 fn resolve_tint(tint: Option<&String>, bg: &str) -> Option<String> {
@@ -360,9 +332,6 @@ pub struct SceneRequest {
     /// Per-layer text overrides keyed by `layerId` (applied after `text`).
     #[serde(default)]
     pub text_layers: IndexMap<String, TextLayerOverride>,
-    /// Optional global camera brand indicator overlay.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brand_logo: Option<BrandLogoRequest>,
     /// Optional global custom watermark logo overlay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_logo: Option<CustomLogoRequest>,
@@ -578,7 +547,11 @@ pub fn normalize_angle_degrees(angle: f64) -> f64 {
     } else if a > 180.0 {
         a -= 360.0;
     }
-    if a.abs() < 1e-12 { 0.0 } else { a }
+    if a.abs() < 1e-12 {
+        0.0
+    } else {
+        a
+    }
 }
 
 pub fn is_default_composition(c: &Composition) -> bool {
@@ -591,7 +564,11 @@ pub fn is_default_composition(c: &Composition) -> bool {
 }
 
 fn finite_or(v: f64, fallback: f64) -> f64 {
-    if v.is_finite() { v } else { fallback }
+    if v.is_finite() {
+        v
+    } else {
+        fallback
+    }
 }
 
 fn compute_crop_with_ratio(
@@ -722,7 +699,10 @@ fn contain_rect(frame: RectF, ratio: f64) -> RectF {
 pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
     req.template.validate()?;
     if req.source.width == 0 || req.source.height == 0 {
-        return Err(SolveError::InvalidSource(req.source.width, req.source.height));
+        return Err(SolveError::InvalidSource(
+            req.source.width,
+            req.source.height,
+        ));
     }
     let sw = req.source.width as f64;
     let sh = req.source.height as f64;
@@ -730,7 +710,8 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
         LayerSpec::Photo(p) => Some(p.fit.as_str()),
         _ => None,
     });
-    let natural_crop_active = primary_photo_fit == Some("natural") && !is_default_composition(&req.composition);
+    let natural_crop_active =
+        primary_photo_fit == Some("natural") && !is_default_composition(&req.composition);
     let (template_sw, template_sh) = if natural_crop_active {
         let (_, cw, ch) = compute_crop_with_ratio(sw, sh, sw / sh, &req.composition);
         (cw.round().max(1.0), ch.round().max(1.0))
@@ -828,15 +809,24 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                         reason: "照片槽尺寸必须大于 0".into(),
                     });
                 }
-                let needs_cover = p.fit == "cover" || (p.fit == "natural" && !is_default_composition(&req.composition));
+                let needs_cover = p.fit == "cover"
+                    || (p.fit == "natural" && !is_default_composition(&req.composition));
                 if p.fit == "cover" {
                     has_cover = true;
                 }
                 let (cover, frame) = if needs_cover {
-                    let default_ratio = if p.fit == "cover" { slot_frame.w / slot_frame.h } else { sw / sh };
-                    let (cov, _, _) = compute_crop_with_ratio(sw, sh, default_ratio, &req.composition);
+                    let default_ratio = if p.fit == "cover" {
+                        slot_frame.w / slot_frame.h
+                    } else {
+                        sw / sh
+                    };
+                    let (cov, _, _) =
+                        compute_crop_with_ratio(sw, sh, default_ratio, &req.composition);
                     let draw_ratio = if p.fit == "cover" {
-                        req.composition.crop_ratio.filter(|r| r.is_finite() && *r > 0.0).unwrap_or(slot_frame.w / slot_frame.h)
+                        req.composition
+                            .crop_ratio
+                            .filter(|r| r.is_finite() && *r > 0.0)
+                            .unwrap_or(slot_frame.w / slot_frame.h)
                     } else {
                         cover_window_ratio(&cov)
                     };
@@ -844,8 +834,17 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                 } else {
                     (None, slot_frame)
                 };
-                let corner_radius = resolver.eval_expr(&p.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
-                let stroke_width = p.stroke_width.as_ref().map(|v| resolver.eval_expr(v)).transpose()?.unwrap_or(0.0).max(0.0);
+                let corner_radius = resolver
+                    .eval_expr(&p.corner_radius)?
+                    .max(0.0)
+                    .min(frame.w.min(frame.h) * 0.5);
+                let stroke_width = p
+                    .stroke_width
+                    .as_ref()
+                    .map(|v| resolver.eval_expr(v))
+                    .transpose()?
+                    .unwrap_or(0.0)
+                    .max(0.0);
                 let stroke_color = match (&p.stroke_color, stroke_width > 0.0) {
                     (Some(sc), true) => {
                         parse_color(sc)?;
@@ -864,12 +863,22 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                 });
             }
             LayerSpec::Image(im) => {
+                if im.source.starts_with("builtin-logo:") {
+                    warnings.push(LayoutWarning {
+                        code: "removedBuiltinLogo".into(),
+                        message: "模板引用的内置相机品牌贴图已移除，可改用自定义水印图片".into(),
+                    });
+                    continue;
+                }
                 let visible_val = resolver.eval_expr(&im.visible)?;
                 if visible_val < 0.5 || im.opacity <= 0.001 {
                     continue;
                 }
                 let frame = eval_rect(&im.id, &im.frame, &mut resolver)?;
-                let cr = resolver.eval_expr(&im.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
+                let cr = resolver
+                    .eval_expr(&im.corner_radius)?
+                    .max(0.0)
+                    .min(frame.w.min(frame.h) * 0.5);
                 natural_layers.push(ResolvedLayer::Image {
                     id: im.id.clone(),
                     frame,
@@ -885,7 +894,10 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     continue;
                 }
                 let frame = eval_rect(&s.id, &s.frame, &mut resolver)?;
-                let cr = resolver.eval_expr(&s.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
+                let cr = resolver
+                    .eval_expr(&s.corner_radius)?
+                    .max(0.0)
+                    .min(frame.w.min(frame.h) * 0.5);
                 natural_layers.push(ResolvedLayer::Shape {
                     id: s.id.clone(),
                     frame,
@@ -923,7 +935,13 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     .and_then(|o| o.content.clone())
                     .or_else(|| req.text.content.clone())
                     .unwrap_or_else(|| t.text.clone());
-                let resolved = resolve_text(&raw_text, &req.metadata, &req.author, req.preview, &missing_policy);
+                let resolved = resolve_text(
+                    &raw_text,
+                    &req.metadata,
+                    &req.author,
+                    req.preview,
+                    &missing_policy,
+                );
                 if !visible {
                     continue;
                 }
@@ -945,11 +963,23 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                 let align = ov
                     .and_then(|o| o.align.clone())
                     .or_else(|| req.text.align.clone())
-                    .unwrap_or_else(|| if t.align.is_empty() { default_align() } else { t.align.clone() });
+                    .unwrap_or_else(|| {
+                        if t.align.is_empty() {
+                            default_align()
+                        } else {
+                            t.align.clone()
+                        }
+                    });
                 let valign = ov
                     .and_then(|o| o.valign.clone())
                     .or_else(|| req.text.valign.clone())
-                    .unwrap_or_else(|| if t.valign.is_empty() { default_valign() } else { t.valign.clone() });
+                    .unwrap_or_else(|| {
+                        if t.valign.is_empty() {
+                            default_valign()
+                        } else {
+                            t.valign.clone()
+                        }
+                    });
                 natural_layers.push(ResolvedLayer::Text {
                     id: t.id.clone(),
                     raw_text,
@@ -964,36 +994,23 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     align,
                     valign,
                     auto_fit,
-                    letter_spacing: ov.and_then(|o| o.letter_spacing).or(req.text.letter_spacing).unwrap_or(letter_spacing),
+                    letter_spacing: ov
+                        .and_then(|o| o.letter_spacing)
+                        .or(req.text.letter_spacing)
+                        .unwrap_or(letter_spacing),
                 });
             }
         }
     }
 
-    // Optional global brand logo and custom watermark overlays (drawn in independent corner slots).
-    if let Some(bl) = &req.brand_logo {
-        if bl.enabled {
-            if let Some(asset) = crate::brand::brand_logo_for_make(&req.metadata.make.clone().unwrap_or_default()) {
-                let (pw, ph) = crate::brand::png_header_dimensions(asset.png).unwrap_or((3, 1));
-                let aspect = pw as f64 / ph.max(1) as f64;
-                let bh = (w_nat.min(h_nat) * bl.size_ratio.clamp(0.01, 0.2)).max(8.0);
-                let bw = bh * aspect;
-                let frame = grid_frame(&bl.position, bw, bh, w_nat, h_nat);
-                natural_layers.push(ResolvedLayer::Image {
-                    id: "__brand_logo".into(),
-                    frame,
-                    source: asset.source.to_string(),
-                    fit: "contain".into(),
-                    opacity: bl.opacity.clamp(0.0, 1.0),
-                    tint: resolve_tint(bl.tint.as_ref(), &req.template.canvas.background),
-                    corner_radius: 0.0,
-                });
-            }
-        }
-    }
+    // Optional global custom watermark overlay (drawn in an independent corner slot).
     if let Some(cl) = &req.custom_logo {
         if cl.enabled {
-            let aspect = if cl.aspect.is_finite() && cl.aspect > 0.0 { cl.aspect } else { 3.0 };
+            let aspect = if cl.aspect.is_finite() && cl.aspect > 0.0 {
+                cl.aspect
+            } else {
+                3.0
+            };
             let chh = (w_nat.min(h_nat) * cl.size_ratio.clamp(0.01, 0.3)).max(8.0);
             let cww = (chh * aspect).min(w_nat * 0.8);
             let frame = grid_frame(&cl.position, cww, chh, w_nat, h_nat);
@@ -1248,21 +1265,30 @@ mod tests {
         assert_eq!(normalize_angle_degrees(540.0), 180.0);
         assert_eq!(normalize_angle_degrees(f64::NAN), 0.0);
         assert!(is_default_composition(&Composition::default()));
-        assert!(!is_default_composition(&Composition { angle: 0.2, ..Default::default() }));
+        assert!(!is_default_composition(&Composition {
+            angle: 0.2,
+            ..Default::default()
+        }));
     }
 
     #[test]
     fn thousand_random_crop_windows_stay_inside_and_keep_ratio() {
         let mut seed: u64 = 0x9E3779B97F4A7C15;
         let mut next = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((seed >> 11) as f64) / ((1u64 << 53) as f64)
         };
         for i in 0..1500 {
             let sw = 2000.0 + next() * 6000.0;
             let sh = 1500.0 + next() * 5000.0;
             let angle = next() * 90.0 - 45.0;
-            let ratio = if i % 3 == 0 { None } else { Some(0.25 + next() * 4.0) };
+            let ratio = if i % 3 == 0 {
+                None
+            } else {
+                Some(0.25 + next() * 4.0)
+            };
             let comp = Composition {
                 zoom: 1.0 + next() * 5.0,
                 center_x: next(),
@@ -1274,8 +1300,14 @@ mod tests {
             let r = ratio.unwrap_or(sw / sh).clamp(0.2, 5.0);
             if let Some(q) = cov.quad_src {
                 for p in q {
-                    assert!(p[0] >= -1e-6 && p[0] <= sw + 1e-6, "x out of bounds: {p:?} sw={sw}");
-                    assert!(p[1] >= -1e-6 && p[1] <= sh + 1e-6, "y out of bounds: {p:?} sh={sh}");
+                    assert!(
+                        p[0] >= -1e-6 && p[0] <= sw + 1e-6,
+                        "x out of bounds: {p:?} sw={sw}"
+                    );
+                    assert!(
+                        p[1] >= -1e-6 && p[1] <= sh + 1e-6,
+                        "y out of bounds: {p:?} sh={sh}"
+                    );
                 }
                 let (w, h) = {
                     let q = q;
@@ -1294,7 +1326,13 @@ mod tests {
     #[test]
     fn cover_transform_angle_zero_matches_legacy_axis_aligned() {
         for (zoom, cx, cy) in [(1.0, 0.5, 0.5), (2.0, 0.2, 0.8), (1.4, 1.0, 0.0)] {
-            let comp = Composition { zoom, center_x: cx, center_y: cy, angle: 0.0, crop_ratio: None };
+            let comp = Composition {
+                zoom,
+                center_x: cx,
+                center_y: cy,
+                angle: 0.0,
+                crop_ratio: None,
+            };
             let cov = cover_transform(6000.0, 4000.0, 6000.0, 2555.0, &comp);
             let scale0 = (6000.0f64 / 6000.0).max(2555.0 / 4000.0);
             let cw = (6000.0 / (scale0 * zoom)).min(6000.0);
@@ -1312,12 +1350,14 @@ mod tests {
             text: TextOverrides::default(),
             author: "Kizuki".into(),
             metadata: PhotoMetadata::default(),
-            source: SourceSize { width: 6000, height: 4000 },
+            source: SourceSize {
+                width: 6000,
+                height: 4000,
+            },
             composition: comp,
             preview: false,
             max_dimension: None,
             text_layers: Default::default(),
-            brand_logo: None,
             custom_logo: None,
         }
     }
@@ -1325,63 +1365,168 @@ mod tests {
     #[test]
     fn natural_white_paper_one_to_one_wraps_crop_and_rotates_without_changing_cover_slot() {
         let base_layout = solve_scene(&test_req("white-paper", Composition::default())).unwrap();
-        let comp = Composition { crop_ratio: Some(1.0), ..Default::default() };
+        let comp = Composition {
+            crop_ratio: Some(1.0),
+            ..Default::default()
+        };
         let sq = solve_scene(&test_req("white-paper", comp)).unwrap();
-        let photo = sq.layers.iter().find_map(|l| match l {
-            ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
-            _ => None,
-        }).unwrap();
+        let photo = sq
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
+                _ => None,
+            })
+            .unwrap();
         assert!((photo.0.w - photo.0.h).abs() < 1e-6);
         assert!(photo.1.is_some());
         assert!(sq.natural_canvas.width.abs_diff(sq.natural_canvas.height) < 260);
 
-        let rot = solve_scene(&test_req("white-paper", Composition { angle: 15.0, crop_ratio: Some(1.0), ..Default::default() })).unwrap();
-        let rphoto = rot.layers.iter().find_map(|l| match l {
-            ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
-            _ => None,
-        }).unwrap();
+        let rot = solve_scene(&test_req(
+            "white-paper",
+            Composition {
+                angle: 15.0,
+                crop_ratio: Some(1.0),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        let rphoto = rot
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                ResolvedLayer::Photo { frame, cover, .. } => Some((*frame, cover)),
+                _ => None,
+            })
+            .unwrap();
         assert!(rphoto.1.unwrap().quad_src.is_some());
         assert!((rphoto.0.w - rphoto.0.h).abs() < 2.0);
         let _ = base_layout;
 
         let c0 = solve_scene(&test_req("cinema-black", Composition::default())).unwrap();
-        let c1 = solve_scene(&test_req("cinema-black", Composition { angle: 17.0, crop_ratio: Some(1.0), ..Default::default() })).unwrap();
+        let c1 = solve_scene(&test_req(
+            "cinema-black",
+            Composition {
+                angle: 17.0,
+                crop_ratio: Some(1.0),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
         assert_eq!(c0.natural_canvas, c1.natural_canvas);
-        let cf0 = c0.layers.iter().find_map(|l| match l { ResolvedLayer::Photo { frame, .. } => Some(*frame), _ => None }).unwrap();
-        let cf1 = c1.layers.iter().find_map(|l| match l { ResolvedLayer::Photo { frame, .. } => Some(*frame), _ => None }).unwrap();
+        let cf0 = c0
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                ResolvedLayer::Photo { frame, .. } => Some(*frame),
+                _ => None,
+            })
+            .unwrap();
+        let cf1 = c1
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                ResolvedLayer::Photo { frame, .. } => Some(*frame),
+                _ => None,
+            })
+            .unwrap();
         assert!(cf1.w <= cf0.w + 1e-6 && cf1.h <= cf0.h + 1e-6);
     }
 
     #[test]
     fn cross_language_golden_vectors_match_frontend() {
-        let a = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
-            angle: 15.0, crop_ratio: Some(1.0), ..Default::default()
-        }).quad_src.unwrap();
-        let exp_a = [[1000.0, 845.299462], [4154.700538, 0.0], [5000.0, 3154.700538], [1845.299462, 4000.0]];
+        let a = cover_transform(
+            6000.0,
+            4000.0,
+            6000.0,
+            4000.0,
+            &Composition {
+                angle: 15.0,
+                crop_ratio: Some(1.0),
+                ..Default::default()
+            },
+        )
+        .quad_src
+        .unwrap();
+        let exp_a = [
+            [1000.0, 845.299462],
+            [4154.700538, 0.0],
+            [5000.0, 3154.700538],
+            [1845.299462, 4000.0],
+        ];
         for i in 0..4 {
             assert!((a[i][0] - exp_a[i][0]).abs() < 1e-5, "a[{i}] x {}", a[i][0]);
             assert!((a[i][1] - exp_a[i][1]).abs() < 1e-5, "a[{i}] y {}", a[i][1]);
         }
-        let b = cover_transform(6000.0, 4000.0, 6000.0, 2555.0, &Composition {
-            angle: -12.5, crop_ratio: None, zoom: 1.4, center_x: 0.3, center_y: 0.6,
-        }).quad_src.unwrap();
-        let exp_b = [[369.691995, 862.923833], [4285.714286, 1731.085074], [3916.022291, 3398.657899], [0.0, 2530.496659]];
+        let b = cover_transform(
+            6000.0,
+            4000.0,
+            6000.0,
+            2555.0,
+            &Composition {
+                angle: -12.5,
+                crop_ratio: None,
+                zoom: 1.4,
+                center_x: 0.3,
+                center_y: 0.6,
+            },
+        )
+        .quad_src
+        .unwrap();
+        let exp_b = [
+            [369.691995, 862.923833],
+            [4285.714286, 1731.085074],
+            [3916.022291, 3398.657899],
+            [0.0, 2530.496659],
+        ];
         for i in 0..4 {
             assert!((b[i][0] - exp_b[i][0]).abs() < 1e-5, "b[{i}] x {}", b[i][0]);
             assert!((b[i][1] - exp_b[i][1]).abs() < 1e-5, "b[{i}] y {}", b[i][1]);
         }
-        let c = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
-            angle: 0.0, crop_ratio: Some(2.35), ..Default::default()
-        }).quad_src;
-        let c_w = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
-            angle: 0.0, crop_ratio: Some(2.35), ..Default::default()
-        });
+        let c = cover_transform(
+            6000.0,
+            4000.0,
+            6000.0,
+            4000.0,
+            &Composition {
+                angle: 0.0,
+                crop_ratio: Some(2.35),
+                ..Default::default()
+            },
+        )
+        .quad_src;
+        let c_w = cover_transform(
+            6000.0,
+            4000.0,
+            6000.0,
+            4000.0,
+            &Composition {
+                angle: 0.0,
+                crop_ratio: Some(2.35),
+                ..Default::default()
+            },
+        );
         assert!(c.is_none());
         assert!((c_w.src_w / c_w.src_h - 2.35).abs() < 1e-9);
-        let d = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
-            angle: 12.0, crop_ratio: Some(1.0 / 2.35), ..Default::default()
-        }).quad_src.unwrap();
-        let exp_d = [[1829.678188, 331.788285], [3390.619343, 0.0], [4170.321812, 3668.211715], [2609.380657, 4000.0]];
+        let d = cover_transform(
+            6000.0,
+            4000.0,
+            6000.0,
+            4000.0,
+            &Composition {
+                angle: 12.0,
+                crop_ratio: Some(1.0 / 2.35),
+                ..Default::default()
+            },
+        )
+        .quad_src
+        .unwrap();
+        let exp_d = [
+            [1829.678188, 331.788285],
+            [3390.619343, 0.0],
+            [4170.321812, 3668.211715],
+            [2609.380657, 4000.0],
+        ];
         for i in 0..4 {
             assert!((d[i][0] - exp_d[i][0]).abs() < 1e-5, "d[{i}] x {}", d[i][0]);
             assert!((d[i][1] - exp_d[i][1]).abs() < 1e-5, "d[{i}] y {}", d[i][1]);
