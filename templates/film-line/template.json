@@ -1,0 +1,193 @@
+{
+  "schema": "margins.frame/2",
+  "id": "film-line",
+  "name": "胶片黑框细线",
+  "description": "深黑细描边画布配暖灰分割线与双行文字：主行相机署名，副行镜头与日期。",
+  "category": "内置",
+  "version": "1.0.0",
+  "canvas": {
+    "background": "#121211",
+    "width": "SW + 2 * pad",
+    "height": "SH + top + bottom"
+  },
+  "params": {
+    "padRatio": {
+      "label": "左右边框",
+      "group": "边框",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.04,
+      "min": 0.01,
+      "max": 0.15,
+      "step": 0.001
+    },
+    "topRatio": {
+      "label": "顶部边框",
+      "group": "边框",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.04,
+      "min": 0.01,
+      "max": 0.15,
+      "step": 0.001
+    },
+    "bottomRatio": {
+      "label": "底部署名区",
+      "group": "边框",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.15,
+      "min": 0.08,
+      "max": 0.28,
+      "step": 0.001
+    },
+    "captionScale": {
+      "label": "主行字号",
+      "group": "文字",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.024,
+      "min": 0.012,
+      "max": 0.05,
+      "step": 0.0005
+    },
+    "subScale": {
+      "label": "副行字号",
+      "group": "文字",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.015,
+      "min": 0.008,
+      "max": 0.03,
+      "step": 0.0005
+    }
+  },
+  "vars": {
+    "shortEdge": "min(SW, SH)",
+    "pad": "round(shortEdge * padRatio)",
+    "top": "round(shortEdge * topRatio)",
+    "bottom": "round(shortEdge * bottomRatio)",
+    "lineY": "SH + top + round(bottom * 0.16)",
+    "capBoxH": "round(bottom * 0.38)",
+    "subBoxY": "SH + top + round(bottom * 0.56)",
+    "subBoxH": "round(bottom * 0.34)"
+  },
+  "missingPolicy": {
+    "preview": "dash",
+    "export": "blank",
+    "warn": true
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "type": "photo",
+      "frame": {
+        "x": "pad",
+        "y": "top",
+        "w": "SW",
+        "h": "SH"
+      },
+      "fit": "natural",
+      "cornerRadius": 0,
+      "strokeWidth": 1.5,
+      "strokeColor": "#57534E"
+    },
+    {
+      "id": "divider",
+      "type": "shape",
+      "kind": "line",
+      "frame": {
+        "x": "pad",
+        "y": "lineY",
+        "w": "SW",
+        "h": 2
+      },
+      "color": "#44403C",
+      "opacity": 1,
+      "cornerRadius": 0
+    },
+    {
+      "id": "accent-tick",
+      "type": "shape",
+      "kind": "rect",
+      "frame": {
+        "x": "pad",
+        "y": "lineY + round(bottom * 0.055)",
+        "w": 5,
+        "h": 5
+      },
+      "color": "#A8A29E",
+      "opacity": 0.85,
+      "cornerRadius": 0
+    },
+    {
+      "id": "caption",
+      "type": "text",
+      "text": "{camera}    ×    {author}",
+      "font": {
+        "postscript": "InkFree",
+        "family": "Ink Free",
+        "style": "Regular",
+        "fallback": [
+          "Segoe Print",
+          "Comic Sans MS",
+          "Microsoft YaHei"
+        ]
+      },
+      "size": "shortEdge * captionScale",
+      "color": "#E7E5E4",
+      "opacity": 1,
+      "align": "center",
+      "valign": "middle",
+      "box": {
+        "x": "pad",
+        "y": "SH + top + round(bottom * 0.17)",
+        "w": "SW",
+        "h": "capBoxH"
+      },
+      "offset": {
+        "x": 0,
+        "y": 0
+      },
+      "autoFit": {
+        "enabled": true,
+        "minScale": 0.55,
+        "maxLines": 1
+      }
+    },
+    {
+      "id": "exif-sub",
+      "type": "text",
+      "text": "{lens}   ·   {date}",
+      "font": {
+        "postscript": "SegoeUI",
+        "family": "Segoe UI",
+        "style": "Regular",
+        "fallback": [
+          "Microsoft YaHei",
+          "Arial"
+        ]
+      },
+      "size": "shortEdge * subScale",
+      "color": "#A8A29E",
+      "opacity": 1,
+      "align": "center",
+      "valign": "top",
+      "box": {
+        "x": "pad",
+        "y": "subBoxY",
+        "w": "SW",
+        "h": "subBoxH"
+      },
+      "offset": {
+        "x": 0,
+        "y": 0
+      },
+      "autoFit": {
+        "enabled": true,
+        "minScale": 0.55,
+        "maxLines": 1
+      }
+    }
+  ]
+}

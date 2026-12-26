@@ -48,6 +48,9 @@ fn request(template_id: &str, w: u32, h: u32) -> SceneRequest {
         composition: Composition::default(),
         preview: false,
         max_dimension: Some(16384),
+        text_layers: Default::default(),
+        brand_logo: None,
+        custom_logo: None,
     }
 }
 
@@ -119,6 +122,7 @@ fn gpu_golden_three_templates_on_synthetic_input() {
                 target_height: layout.canvas.height,
                 cover_bitmap: None,
                 preview: false,
+                image_bitmaps: None,
             })
             .expect("render white");
         let png = margin_render::encode_export(&out.rgba, out.width, out.height, ExportFormat::Png).unwrap();
@@ -168,6 +172,7 @@ fn gpu_golden_three_templates_on_synthetic_input() {
                 target_height: layout.canvas.height,
                 cover_bitmap: None,
                 preview: false,
+                image_bitmaps: None,
             })
             .expect("render blur");
         assert!(out.backdrop_proxy.is_some());
@@ -238,6 +243,7 @@ fn gpu_golden_three_templates_on_synthetic_input() {
                 target_height: layout.canvas.height,
                 cover_bitmap: Some(SourceBitmap { pixels: &cover_px, width: slot_w, height: slot_h }),
                 preview: false,
+                image_bitmaps: None,
             })
             .expect("render cinema");
         let png = margin_render::encode_export(&out.rgba, out.width, out.height, ExportFormat::Png).unwrap();

@@ -1,9 +1,11 @@
+use ts_rs::TS;
 use serde::{Deserialize, Serialize};
 
 /// EXIF fields used by text variables. All fields are optional because many
 /// PNGs and exported JPEGs carry no camera metadata.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct PhotoMetadata {
     #[serde(default)]
     pub make: Option<String>,

@@ -3,6 +3,7 @@
 //! `margin-domain` has no GPU or window dependency. Preview and export both
 //! solve the same `SceneRequest`; only the rasterization scale differs.
 
+use ts_rs::TS;
 use crate::expr::{parse, ExprError};
 use crate::template::{
     parse_color, AutoFitSpec, ExprValue, FontSpec, LayerSpec, MissingPolicy, Template, TemplateError,
@@ -32,14 +33,14 @@ pub enum SolveError {
     Unsupported(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSize {
     pub width: u32,
     pub height: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RectF {
     pub x: f64,
@@ -48,7 +49,7 @@ pub struct RectF {
     pub h: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceSize {
     pub width: u32,
@@ -64,8 +65,9 @@ fn default_center() -> f64 {
 
 /// Composition of a `cover` photo inside its slot. `center_x` / `center_y`
 /// are the visible crop centre in normalized source coordinates.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct Composition {
     #[serde(default = "default_zoom")]
     pub zoom: f64,
@@ -95,8 +97,9 @@ impl Default for Composition {
 
 /// The visible source window of a photo. Axis-aligned legacy fields hold the
 /// bounding box; `quad_src` holds exact TL/TR/BR/BL corners when rotated.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct CoverTransform {
     pub src_x: f64,
     pub src_y: f64,
@@ -107,7 +110,7 @@ pub struct CoverTransform {
 }
 
 /// Font selection override sent by the UI. When absent the template font is used.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FontRequest {
     #[serde(default)]
@@ -136,8 +139,9 @@ fn default_true() -> bool {
 
 /// Editable text controls shared by all photos. Every field is optional so a
 /// scene can inherit template defaults; the UI normally sends all fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct TextOverrides {
     #[serde(default = "default_true")]
     pub visible: bool,
@@ -155,6 +159,10 @@ pub struct TextOverrides {
     /// Extra letter spacing in canvas pixels at natural scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub letter_spacing: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valign: Option<String>,
 }
 
 impl Default for TextOverrides {
@@ -167,14 +175,167 @@ impl Default for TextOverrides {
             opacity: None,
             auto_fit: None,
             letter_spacing: None,
+            align: None,
+            valign: None,
         }
+    }
+}
+
+/// Partial override for a specific `text` layer id (D5). All fields optional.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct TextLayerOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_fit: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valign: Option<String>,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+fn default_logo_size_ratio() -> f64 {
+    0.032
+}
+fn default_logo_opacity() -> f64 {
+    0.85
+}
+fn default_logo_position() -> String {
+    "topLeft".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct BrandLogoRequest {
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
+    #[serde(default = "default_logo_position")]
+    pub position: String,
+    #[serde(default = "default_logo_size_ratio")]
+    pub size_ratio: f64,
+    #[serde(default = "default_logo_opacity")]
+    pub opacity: f64,
+    /// `#RRGGBB` or `None`/`"auto"` for background-contrast auto monochrome.
+    #[serde(default = "default_auto_tint")]
+    pub tint: Option<String>,
+}
+
+fn default_auto_tint() -> Option<String> {
+    Some("auto".into())
+}
+
+impl Default for BrandLogoRequest {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            position: default_logo_position(),
+            size_ratio: default_logo_size_ratio(),
+            opacity: default_logo_opacity(),
+            tint: default_auto_tint(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct CustomLogoRequest {
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
+    #[serde(default = "default_logo_position")]
+    pub position: String,
+    #[serde(default = "default_logo_size_ratio")]
+    pub size_ratio: f64,
+    #[serde(default = "default_logo_opacity")]
+    pub opacity: f64,
+    #[serde(default)]
+    pub tint: Option<String>,
+    /// Source width / height aspect; defaults to 3:1 if omitted.
+    #[serde(default = "default_custom_aspect")]
+    pub aspect: f64,
+}
+
+fn default_custom_aspect() -> f64 {
+    3.0
+}
+
+impl Default for CustomLogoRequest {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            position: default_logo_position(),
+            size_ratio: default_logo_size_ratio(),
+            opacity: default_logo_opacity(),
+            tint: None,
+            aspect: default_custom_aspect(),
+        }
+    }
+}
+
+/// Nine-grid frame placement for global overlay logos.
+fn grid_frame(pos: &str, w: f64, h: f64, cw: f64, ch: f64) -> RectF {
+    let margin = (cw.min(ch) * 0.025).max(8.0);
+    let (col, row) = match pos {
+        "topCenter" => (1, 0),
+        "topRight" => (2, 0),
+        "middleLeft" => (0, 1),
+        "center" => (1, 1),
+        "middleRight" => (2, 1),
+        "bottomLeft" => (0, 2),
+        "bottomCenter" => (1, 2),
+        "bottomRight" => (2, 2),
+        _ => (0, 0),
+    };
+    let x = match col {
+        0 => margin,
+        1 => (cw - w) * 0.5,
+        _ => cw - w - margin,
+    };
+    let y = match row {
+        0 => margin,
+        1 => (ch - h) * 0.5,
+        _ => ch - h - margin,
+    };
+    RectF { x, y, w, h }
+}
+
+fn auto_tint_hex(bg: &str) -> String {
+    let [r, g, b, _] = parse_color(bg).unwrap_or([128, 128, 128, 255]);
+    let luma = 0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64;
+    if luma > 145.0 { "#1C1917".into() } else { "#FAFAF9".into() }
+}
+
+fn resolve_tint(tint: Option<&String>, bg: &str) -> Option<String> {
+    match tint {
+        None => None,
+        Some(t) if t == "auto" => Some(auto_tint_hex(bg)),
+        Some(t) => Some(t.clone()),
     }
 }
 
 /// Self-contained scene snapshot. The renderer only needs the referenced photo
 /// pixels plus this snapshot, which makes preview, export and tests replayable.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SceneRequest {
     pub template: Template,
     /// Parameter overrides on top of the template defaults.
@@ -196,10 +357,20 @@ pub struct SceneRequest {
     /// against GPU texture limits with this).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_dimension: Option<u32>,
+    /// Per-layer text overrides keyed by `layerId` (applied after `text`).
+    #[serde(default)]
+    pub text_layers: IndexMap<String, TextLayerOverride>,
+    /// Optional global camera brand indicator overlay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_logo: Option<BrandLogoRequest>,
+    /// Optional global custom watermark logo overlay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_logo: Option<CustomLogoRequest>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ResolvedParam {
     pub key: String,
     pub label: String,
@@ -228,7 +399,7 @@ pub struct ResolvedParam {
     pub pixel_label: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutWarning {
     pub code: String,
@@ -242,7 +413,7 @@ fn default_valign() -> String {
     "middle".into()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ResolvedLayer {
     #[serde(rename_all = "camelCase")]
@@ -262,6 +433,35 @@ pub enum ResolvedLayer {
         fit: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cover: Option<CoverTransform>,
+        #[serde(default)]
+        corner_radius: f64,
+        #[serde(default)]
+        stroke_width: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stroke_color: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Image {
+        id: String,
+        frame: RectF,
+        source: String,
+        fit: String,
+        opacity: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tint: Option<String>,
+        #[serde(default)]
+        corner_radius: f64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Shape {
+        id: String,
+        frame: RectF,
+        #[serde(rename = "shapeKind")]
+        shape_kind: String,
+        color: String,
+        opacity: f64,
+        #[serde(default)]
+        corner_radius: f64,
     },
     #[serde(rename_all = "camelCase")]
     Text {
@@ -282,7 +482,7 @@ pub enum ResolvedLayer {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SolvedLayout {
     /// Final canvas size after applying `max_dimension` (if any).
@@ -313,6 +513,7 @@ struct Resolver<'a> {
 impl<'a> Resolver<'a> {
     fn eval_value(&mut self, value: &ExprValue) -> Result<f64, ExprError> {
         match value {
+            ExprValue::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
             ExprValue::Number(n) => Ok(*n),
             ExprValue::Text(src) => {
                 let expr = parse(src)?;
@@ -643,11 +844,55 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                 } else {
                     (None, slot_frame)
                 };
+                let corner_radius = resolver.eval_expr(&p.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
+                let stroke_width = p.stroke_width.as_ref().map(|v| resolver.eval_expr(v)).transpose()?.unwrap_or(0.0).max(0.0);
+                let stroke_color = match (&p.stroke_color, stroke_width > 0.0) {
+                    (Some(sc), true) => {
+                        parse_color(sc)?;
+                        Some(sc.clone())
+                    }
+                    _ => None,
+                };
                 natural_layers.push(ResolvedLayer::Photo {
                     id: p.id.clone(),
                     frame,
                     fit: p.fit.clone(),
                     cover,
+                    corner_radius,
+                    stroke_width,
+                    stroke_color,
+                });
+            }
+            LayerSpec::Image(im) => {
+                let visible_val = resolver.eval_expr(&im.visible)?;
+                if visible_val < 0.5 || im.opacity <= 0.001 {
+                    continue;
+                }
+                let frame = eval_rect(&im.id, &im.frame, &mut resolver)?;
+                let cr = resolver.eval_expr(&im.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
+                natural_layers.push(ResolvedLayer::Image {
+                    id: im.id.clone(),
+                    frame,
+                    source: im.source.clone(),
+                    fit: im.fit.clone(),
+                    opacity: im.opacity.clamp(0.0, 1.0),
+                    tint: resolve_tint(im.tint.as_ref(), &req.template.canvas.background),
+                    corner_radius: cr,
+                });
+            }
+            LayerSpec::Shape(s) => {
+                if s.opacity <= 0.001 {
+                    continue;
+                }
+                let frame = eval_rect(&s.id, &s.frame, &mut resolver)?;
+                let cr = resolver.eval_expr(&s.corner_radius)?.max(0.0).min(frame.w.min(frame.h) * 0.5);
+                natural_layers.push(ResolvedLayer::Shape {
+                    id: s.id.clone(),
+                    frame,
+                    shape_kind: s.kind.clone(),
+                    color: s.color.clone(),
+                    opacity: s.opacity.clamp(0.0, 1.0),
+                    corner_radius: cr,
                 });
             }
             LayerSpec::Text(t) => {
@@ -665,26 +910,46 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     Some(v) => resolver.eval_expr(v)?,
                     None => 0.0,
                 };
-                let font = req
-                    .text
-                    .font
-                    .clone()
+                let ov = req.text_layers.get(&t.id);
+                let visible = ov.and_then(|o| o.visible).unwrap_or(req.text.visible);
+                let font = ov
+                    .and_then(|o| o.font.clone())
+                    .or_else(|| req.text.font.clone())
                     .unwrap_or_else(|| FontRequest::from(&t.font));
                 if requested_font.is_none() {
                     requested_font = Some(font.clone());
                 }
-                let raw_text = req.text.content.clone().unwrap_or_else(|| t.text.clone());
+                let raw_text = ov
+                    .and_then(|o| o.content.clone())
+                    .or_else(|| req.text.content.clone())
+                    .unwrap_or_else(|| t.text.clone());
                 let resolved = resolve_text(&raw_text, &req.metadata, &req.author, req.preview, &missing_policy);
-                if !req.text.visible {
+                if !visible {
                     continue;
                 }
-                let color = req.text.color.clone().unwrap_or_else(|| t.color.clone());
+                let color = ov
+                    .and_then(|o| o.color.clone())
+                    .or_else(|| req.text.color.clone())
+                    .unwrap_or_else(|| t.color.clone());
                 parse_color(&color)?;
-                let opacity = req.text.opacity.unwrap_or(t.opacity).clamp(0.0, 1.0);
+                let opacity = ov
+                    .and_then(|o| o.opacity)
+                    .or(req.text.opacity)
+                    .unwrap_or(t.opacity)
+                    .clamp(0.0, 1.0);
                 let mut auto_fit = t.auto_fit.clone();
-                if let Some(enabled) = req.text.auto_fit {
+                if let Some(enabled) = ov.and_then(|o| o.auto_fit).or(req.text.auto_fit) {
                     auto_fit.enabled = enabled;
                 }
+                let size = (size * ov.and_then(|o| o.size_scale).unwrap_or(1.0)).max(1.0);
+                let align = ov
+                    .and_then(|o| o.align.clone())
+                    .or_else(|| req.text.align.clone())
+                    .unwrap_or_else(|| if t.align.is_empty() { default_align() } else { t.align.clone() });
+                let valign = ov
+                    .and_then(|o| o.valign.clone())
+                    .or_else(|| req.text.valign.clone())
+                    .unwrap_or_else(|| if t.valign.is_empty() { default_valign() } else { t.valign.clone() });
                 natural_layers.push(ResolvedLayer::Text {
                     id: t.id.clone(),
                     raw_text,
@@ -696,12 +961,51 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     bounds,
                     offset_x,
                     offset_y,
-                    align: if t.align.is_empty() { default_align() } else { t.align.clone() },
-                    valign: if t.valign.is_empty() { default_valign() } else { t.valign.clone() },
+                    align,
+                    valign,
                     auto_fit,
-                    letter_spacing: req.text.letter_spacing.unwrap_or(letter_spacing),
+                    letter_spacing: ov.and_then(|o| o.letter_spacing).or(req.text.letter_spacing).unwrap_or(letter_spacing),
                 });
             }
+        }
+    }
+
+    // Optional global brand logo and custom watermark overlays (drawn in independent corner slots).
+    if let Some(bl) = &req.brand_logo {
+        if bl.enabled {
+            if let Some(asset) = crate::brand::brand_logo_for_make(&req.metadata.make.clone().unwrap_or_default()) {
+                let (pw, ph) = crate::brand::png_header_dimensions(asset.png).unwrap_or((3, 1));
+                let aspect = pw as f64 / ph.max(1) as f64;
+                let bh = (w_nat.min(h_nat) * bl.size_ratio.clamp(0.01, 0.2)).max(8.0);
+                let bw = bh * aspect;
+                let frame = grid_frame(&bl.position, bw, bh, w_nat, h_nat);
+                natural_layers.push(ResolvedLayer::Image {
+                    id: "__brand_logo".into(),
+                    frame,
+                    source: asset.source.to_string(),
+                    fit: "contain".into(),
+                    opacity: bl.opacity.clamp(0.0, 1.0),
+                    tint: resolve_tint(bl.tint.as_ref(), &req.template.canvas.background),
+                    corner_radius: 0.0,
+                });
+            }
+        }
+    }
+    if let Some(cl) = &req.custom_logo {
+        if cl.enabled {
+            let aspect = if cl.aspect.is_finite() && cl.aspect > 0.0 { cl.aspect } else { 3.0 };
+            let chh = (w_nat.min(h_nat) * cl.size_ratio.clamp(0.01, 0.3)).max(8.0);
+            let cww = (chh * aspect).min(w_nat * 0.8);
+            let frame = grid_frame(&cl.position, cww, chh, w_nat, h_nat);
+            natural_layers.push(ResolvedLayer::Image {
+                id: "__custom_logo".into(),
+                frame,
+                source: "custom-watermark".into(),
+                fit: "contain".into(),
+                opacity: cl.opacity.clamp(0.0, 1.0),
+                tint: resolve_tint(cl.tint.as_ref(), &req.template.canvas.background),
+                corner_radius: 0.0,
+            });
         }
     }
 
@@ -769,6 +1073,9 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     frame,
                     fit,
                     cover,
+                    corner_radius,
+                    stroke_width,
+                    stroke_color,
                 } => ResolvedLayer::Photo {
                     id,
                     frame: RectF {
@@ -779,6 +1086,51 @@ pub fn solve_scene(req: &SceneRequest) -> Result<SolvedLayout, SolveError> {
                     },
                     fit,
                     cover,
+                    corner_radius: corner_radius * scale,
+                    stroke_width: stroke_width * scale,
+                    stroke_color,
+                },
+                ResolvedLayer::Image {
+                    id,
+                    frame,
+                    source,
+                    fit,
+                    opacity,
+                    tint,
+                    corner_radius,
+                } => ResolvedLayer::Image {
+                    id,
+                    frame: RectF {
+                        x: frame.x * scale,
+                        y: frame.y * scale,
+                        w: frame.w * scale,
+                        h: frame.h * scale,
+                    },
+                    source,
+                    fit,
+                    opacity,
+                    tint,
+                    corner_radius: corner_radius * scale,
+                },
+                ResolvedLayer::Shape {
+                    id,
+                    frame,
+                    shape_kind,
+                    color,
+                    opacity,
+                    corner_radius,
+                } => ResolvedLayer::Shape {
+                    id,
+                    frame: RectF {
+                        x: frame.x * scale,
+                        y: frame.y * scale,
+                        w: frame.w * scale,
+                        h: frame.h * scale,
+                    },
+                    shape_kind,
+                    color,
+                    opacity,
+                    corner_radius: corner_radius * scale,
                 },
                 ResolvedLayer::Text {
                     id,
@@ -964,6 +1316,9 @@ mod tests {
             composition: comp,
             preview: false,
             max_dimension: None,
+            text_layers: Default::default(),
+            brand_logo: None,
+            custom_logo: None,
         }
     }
 
@@ -1014,6 +1369,22 @@ mod tests {
         for i in 0..4 {
             assert!((b[i][0] - exp_b[i][0]).abs() < 1e-5, "b[{i}] x {}", b[i][0]);
             assert!((b[i][1] - exp_b[i][1]).abs() < 1e-5, "b[{i}] y {}", b[i][1]);
+        }
+        let c = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
+            angle: 0.0, crop_ratio: Some(2.35), ..Default::default()
+        }).quad_src;
+        let c_w = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
+            angle: 0.0, crop_ratio: Some(2.35), ..Default::default()
+        });
+        assert!(c.is_none());
+        assert!((c_w.src_w / c_w.src_h - 2.35).abs() < 1e-9);
+        let d = cover_transform(6000.0, 4000.0, 6000.0, 4000.0, &Composition {
+            angle: 12.0, crop_ratio: Some(1.0 / 2.35), ..Default::default()
+        }).quad_src.unwrap();
+        let exp_d = [[1829.678188, 331.788285], [3390.619343, 0.0], [4170.321812, 3668.211715], [2609.380657, 4000.0]];
+        for i in 0..4 {
+            assert!((d[i][0] - exp_d[i][0]).abs() < 1e-5, "d[{i}] x {}", d[i][0]);
+            assert!((d[i][1] - exp_d[i][1]).abs() < 1e-5, "d[{i}] y {}", d[i][1]);
         }
     }
 }

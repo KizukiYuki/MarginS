@@ -4,9 +4,10 @@
 use crate::state::AppState;
 use margin_domain::{is_builtin_id, Template};
 use margin_io::{
-    load_builtin_frames, load_msframe, load_user_msframe, pack_msframe, write_bytes_atomic,
-    LoadedFrame,
+    load_builtin_frames, load_msframe, load_user_msframe, pack_msframe_with_assets,
+    write_bytes_atomic, LoadedFrame,
 };
+use crate::image_assets::ImageAssetContext;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -118,9 +119,18 @@ pub fn save_user_template(
                 .unwrap_or_default()
         }
     };
-    let package = pack_msframe(template, &preview).map_err(|e| e.to_string())?;
+    let mut to_save = template.clone();
+    if to_save.uses_v2_layers() && to_save.schema != margin_domain::SCHEMA_V2 {
+        to_save.schema = margin_domain::SCHEMA_V2.into();
+    }
+    let existing_assets: Vec<(String, Vec<u8>)> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| load_msframe(&bytes).ok())
+        .map(|f| ImageAssetContext::logo_package_pack_assets(&f.assets))
+        .unwrap_or_default();
+    let package = pack_msframe_with_assets(&to_save, &preview, &existing_assets).map_err(|e| e.to_string())?;
     write_bytes_atomic(&path, &package).map_err(|e| e.to_string())?;
-    Ok(template.clone())
+    Ok(to_save)
 }
 
 pub fn delete_user_template(state: &AppState, id: &str) -> Result<(), String> {
@@ -150,7 +160,8 @@ pub fn rename_user_template(state: &AppState, id: &str, new_name: &str) -> Resul
     let frame = load_msframe(&bytes).map_err(|e| e.to_string())?;
     let mut template = frame.template;
     template.name = name.to_string();
-    let package = pack_msframe(&template, &frame.preview_png).map_err(|e| e.to_string())?;
+    let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
+    let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?;
     write_bytes_atomic(&path, &package).map_err(|e| e.to_string())?;
     Ok(template)
 }
@@ -197,7 +208,8 @@ pub fn import_template_files(state: &AppState, paths: Vec<String>) -> Vec<Templa
             if exists {
                 template.id = unique_template_id(state, &template.id);
             }
-            let package = pack_msframe(&template, &frame.preview_png).map_err(|e| e.to_string())?;
+            let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
+            let package = pack_msframe_with_assets(&template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?;
             let dest = user_template_path(state, &template.id);
             write_bytes_atomic(&dest, &package).map_err(|e| e.to_string())?;
             Ok(template)
@@ -223,7 +235,8 @@ pub fn import_template_files(state: &AppState, paths: Vec<String>) -> Vec<Templa
 pub fn export_template_file(state: &AppState, id: &str, dest: &str) -> Result<String, String> {
     let bytes = if is_builtin_id(id) {
         let frame = builtin_frame(id)?;
-        pack_msframe(&frame.template, &frame.preview_png).map_err(|e| e.to_string())?
+        let assets_vec = ImageAssetContext::logo_package_pack_assets(&frame.assets);
+        pack_msframe_with_assets(&frame.template, &frame.preview_png, &assets_vec).map_err(|e| e.to_string())?
     } else {
         let path = user_template_path(state, id);
         std::fs::read(&path).map_err(|e| format!("读取模板失败：{e}"))?

@@ -39,6 +39,23 @@ export default function PersistenceBridge() {
   const uiScale = useAppStore((s) => s.uiScale);
   const uiFontScale = useAppStore((s) => s.uiFontScale);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
+  const shortcutOverrides = useAppStore((s) => s.shortcutOverrides);
+  const onboardingVersion = useAppStore((s) => s.onboardingVersion);
+  const onboardingDismissed = useAppStore((s) => s.onboardingDismissed);
+  const brandLogoEnabled = useAppStore((s) => s.brandLogoEnabled);
+  const brandLogoPosition = useAppStore((s) => s.brandLogoPosition);
+  const brandLogoSize = useAppStore((s) => s.brandLogoSize);
+  const brandLogoOpacity = useAppStore((s) => s.brandLogoOpacity);
+  const brandLogoTint = useAppStore((s) => s.brandLogoTint);
+  const customLogoEnabled = useAppStore((s) => s.customLogoEnabled);
+  const customLogoPosition = useAppStore((s) => s.customLogoPosition);
+  const customLogoSize = useAppStore((s) => s.customLogoSize);
+  const customLogoOpacity = useAppStore((s) => s.customLogoOpacity);
+  const customLogoTint = useAppStore((s) => s.customLogoTint);
+  const exportDirStrategy = useAppStore((s) => s.exportDirStrategy);
+  const exportSubdirName = useAppStore((s) => s.exportSubdirName);
+  const photoOverrides = useAppStore((s) => s.photoOverrides);
+  const flaggedPaths = useAppStore((s) => s.flaggedPaths);
 
   // Session fields (session.json v2)
   const photoPathsKey = useAppStore((s) => s.photos.map((p) => p.path).join("\n"));
@@ -96,6 +113,21 @@ export default function PersistenceBridge() {
     uiScale,
     uiFontScale,
     reduceMotion,
+    shortcutOverrides,
+    onboardingVersion,
+    onboardingDismissed,
+    brandLogoEnabled,
+    brandLogoPosition,
+    brandLogoSize,
+    brandLogoOpacity,
+    brandLogoTint,
+    customLogoEnabled,
+    customLogoPosition,
+    customLogoSize,
+    customLogoOpacity,
+    customLogoTint,
+    exportDirStrategy,
+    exportSubdirName,
   ]);
 
   useEffect(() => {
@@ -119,6 +151,8 @@ export default function PersistenceBridge() {
     textLetterSpacingEm,
     author,
     compositions,
+    photoOverrides,
+    flaggedPaths,
   ]);
 
   // Best-effort flush when the window loses focus or the page is hidden.

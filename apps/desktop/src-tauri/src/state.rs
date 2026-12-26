@@ -133,6 +133,7 @@ pub fn cleanup_temp_images(temp_dir: &PathBuf) {
 
 pub struct AppState {
     pub app: AppHandle,
+    pub image_assets: crate::image_assets::ImageAssetContext,
     pub paths: AppPaths,
     pub fonts: Arc<FontManager>,
     pub gpu_ready: Arc<(StdMutex<GpuReady>, Condvar)>,
@@ -166,6 +167,7 @@ impl AppState {
                 );
             });
 
+        let image_assets = crate::image_assets::ImageAssetContext::new(paths.data_dir.clone(), paths.templates_dir.clone());
         let (tx, rx) = std::sync::mpsc::channel::<PreviewJob>();
         let (pf_tx, pf_rx) = std::sync::mpsc::sync_channel::<(u64, Vec<String>)>(2);
         let cache = preview::new_shared_cache();
@@ -176,10 +178,11 @@ impl AppState {
             let latest = preview_latest.clone();
             let pf_sender = pf_tx.clone();
             let cache_w = cache.clone();
+            let image_ctx_w = image_assets.clone();
             let _ = std::thread::Builder::new()
                 .name("margins-preview".into())
                 .spawn(move || {
-                    preview::worker_loop(rx, fonts, gpu_ready, latest, cache_w, pf_sender);
+                    preview::worker_loop(rx, fonts, gpu_ready, latest, cache_w, pf_sender, image_ctx_w);
                 });
             let latest_pf = preview_latest.clone();
             let _ = std::thread::Builder::new()
@@ -191,6 +194,7 @@ impl AppState {
 
         Ok(Self {
             app,
+            image_assets,
             paths,
             fonts,
             gpu_ready,

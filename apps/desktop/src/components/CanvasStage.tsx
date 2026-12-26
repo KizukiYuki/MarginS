@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Crop as CropIcon,
   Loader2,
-  Maximize2,
   Minus,
   Plus,
   RefreshCw,
@@ -11,9 +10,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { schedulePreview } from "../lib/previewScheduler";
-import { computeCropWindow, panCropComposition } from "../lib/cropGeometry";
+import { computeCropWindow, normalizeAngle, panCropComposition } from "../lib/cropGeometry";
+import { useShortcutLabel } from "../lib/useShortcutLabel";
+import CropDimmingMask, { computeHoleRect } from "./CropDimmingMask";
 import CropOverlay from "./CropOverlay";
+import QuickAngleSlider from "./QuickAngleSlider";
 import { clampComposition, DEFAULT_COMPOSITION, useAppStore } from "../store/useAppStore";
+import { selectPhotoByPath } from "../store/selectors";
 import type { Composition, CoverTransform, PhotoResolved, TextResolved } from "../types";
 import { Tooltip } from "./ui";
 
@@ -22,6 +25,7 @@ interface HitResult {
   y: number;
   inText: boolean;
   inPhoto: boolean;
+  textLayerId?: string;
 }
 
 type DragState =
@@ -70,12 +74,28 @@ function isLightHex(hex: string): boolean {
 
 export default function CanvasStage() {
   const activePath = useAppStore((s) => s.activePath);
-  const photo = useAppStore((s) => s.photos.find((p) => p.path === s.activePath) ?? null);
+  const photo = useAppStore(selectPhotoByPath);
   const template = useAppStore((s) => s.template);
   const templateId = useAppStore((s) => s.templateId);
   const params = useAppStore((s) => s.params);
   const barsUnlinked = useAppStore((s) => s.barsUnlinked);
-  const textContent = useAppStore((s) => s.textContent);
+  const activeTextLayerId = useAppStore((s) => s.activeTextLayerId);
+  const setActiveTextLayer = useAppStore((s) => s.setActiveTextLayer);
+  const photoOverrides = useAppStore((s) => s.photoOverrides);
+  const globalTextContent = useAppStore((s) => s.textContent);
+  const layerTextStyles = useAppStore((s) => s.layerTextStyles);
+  const brandLogoEnabled = useAppStore((s) => s.brandLogoEnabled);
+  const brandLogoPosition = useAppStore((s) => s.brandLogoPosition);
+  const brandLogoSize = useAppStore((s) => s.brandLogoSize);
+  const brandLogoOpacity = useAppStore((s) => s.brandLogoOpacity);
+  const brandLogoTint = useAppStore((s) => s.brandLogoTint);
+  const customLogoEnabled = useAppStore((s) => s.customLogoEnabled);
+  const customLogoPosition = useAppStore((s) => s.customLogoPosition);
+  const customLogoSize = useAppStore((s) => s.customLogoSize);
+  const customLogoOpacity = useAppStore((s) => s.customLogoOpacity);
+  const customLogoTint = useAppStore((s) => s.customLogoTint);
+  const customLogoInfo = useAppStore((s) => s.customLogoInfo);
+  const setPhotoTextOverride = useAppStore((s) => s.setPhotoTextOverride);
   const textVisible = useAppStore((s) => s.textVisible);
   const textFont = useAppStore((s) => s.textFont);
   const textColor = useAppStore((s) => s.textColor);
@@ -109,7 +129,6 @@ export default function CanvasStage() {
   const setPan = useAppStore((s) => s.setPan);
   const setCompositionLive = useAppStore((s) => s.setCompositionLive);
   const commitInteraction = useAppStore((s) => s.commitInteraction);
-  const commitTextContent = useAppStore((s) => s.commitTextContent);
   const updateCropDraft = useAppStore((s) => s.updateCropDraft);
   const commitCropDraft = useAppStore((s) => s.commitCropDraft);
   const cancelCropDraft = useAppStore((s) => s.cancelCropDraft);
@@ -127,6 +146,11 @@ export default function CanvasStage() {
   const [hoverRegion, setHoverRegion] = useState<"none" | "photo" | "text">("none");
   const [draggingMode, setDraggingMode] = useState<"pan" | "composition" | null>(null);
   const [inlineEdit, setInlineEdit] = useState<string | null>(null);
+  const [inlineLayerId, setInlineLayerId] = useState<string | null>(null);
+  const inlineInitialRef = useRef<string>("");
+  const [quickInteracting, setQuickInteracting] = useState(false);
+  const [quickDimMounted, setQuickDimMounted] = useState(false);
+  const [quickDimVisible, setQuickDimVisible] = useState(false);
 
   const hasCurrentPreview = Boolean(previewUrl && previewHeader && previewPhotoPath === activePath);
   const header = hasCurrentPreview ? previewHeader : null;
@@ -182,7 +206,20 @@ export default function CanvasStage() {
     templateId,
     template,
     params,
-    textContent,
+    globalTextContent,
+    layerTextStyles,
+    photoOverrides,
+    brandLogoEnabled,
+    brandLogoPosition,
+    brandLogoSize,
+    brandLogoOpacity,
+    brandLogoTint,
+    customLogoEnabled,
+    customLogoPosition,
+    customLogoSize,
+    customLogoOpacity,
+    customLogoTint,
+    customLogoInfo,
     textVisible,
     textFont,
     textColor,
@@ -216,9 +253,13 @@ export default function CanvasStage() {
   const imgLeft = viewport.w / 2 - dispW / 2 + panX;
   const imgTop = viewport.h / 2 - dispH / 2 + panY;
 
-  const textLayer = useMemo(
-    () => (layout?.layers.find((l) => l.kind === "text") as TextResolved | undefined) ?? null,
+  const allTextLayers = useMemo(
+    () => (layout?.layers.filter((l) => l.kind === "text") as TextResolved[] | undefined) ?? [],
     [layout],
+  );
+  const textLayer = useMemo(
+    () => allTextLayers.find((t) => t.id === activeTextLayerId) ?? allTextLayers[0] ?? null,
+    [allTextLayers, activeTextLayerId],
   );
   const photoLayer = useMemo(
     () => (layout?.layers.find((l) => l.kind === "photo") as PhotoResolved | undefined) ?? null,
@@ -247,35 +288,43 @@ export default function CanvasStage() {
       if (!p) return null;
       let inText = false;
       let inPhoto = false;
-      if (textLayer) {
-        const b = textLayer.bounds;
-        const padX = Math.max(4, canvasW * 0.004);
-        const padY = Math.max(4, canvasH * 0.004);
+      let hitTextId: string | undefined;
+      const padX = Math.max(4, canvasW * 0.004);
+      const padY = Math.max(4, canvasH * 0.004);
+      for (const tl of allTextLayers) {
+        const b = tl.bounds;
         const boxHit = p.x >= b.x - padX && p.x <= b.x + b.w + padX && p.y >= b.y - padY && p.y <= b.y + b.h + padY;
-        const rt = textRect;
+        const rt = header?.texts.find((h) => h.id === tl.id)?.textRect ?? null;
         const rectHit = rt
           ? p.x >= rt.x - padX * 3 && p.x <= rt.x + rt.w + padX * 3 && p.y >= rt.y - padY * 3 && p.y <= rt.y + rt.h + padY * 3
           : false;
-        // The caption strip is reserved for text (never overlaps the photo
-        // slot), so clicking/double-clicking anywhere in it targets the text.
-        inText = Boolean(boxHit || rectHit);
+        if (boxHit || rectHit) {
+          inText = true;
+          hitTextId = tl.id;
+          break;
+        }
       }
       if (photoLayer) {
         const f = photoLayer.frame;
         inPhoto = p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h;
       }
-      return { x: p.x, y: p.y, inText, inPhoto };
+      return { x: p.x, y: p.y, inText, inPhoto, ...(hitTextId ? { textLayerId: hitTextId } : {}) };
     },
-    [clientToCanvas, textLayer, photoLayer, textRect, canvasW, canvasH],
+    [clientToCanvas, allTextLayers, photoLayer, header, canvasW, canvasH],
   );
 
   // --- Inline caption editing ------------------------------------------------
-  const beginInlineEdit = useCallback(() => {
-    if (cropActive || !textLayer) return;
+  const beginInlineEdit = useCallback((layerArg?: TextResolved) => {
+    const target = layerArg ?? textLayer;
+    if (cropActive || !target || !photo) return;
     setActiveTab("text");
-    setInlineEdit(textContent);
+    setActiveTextLayer(target.id);
+    setInlineLayerId(target.id);
+    const initial = photoOverrides[photo.path]?.text?.[target.id]?.content ?? target.rawText;
+    inlineInitialRef.current = initial;
+    setInlineEdit(initial);
     suppressClickRef.current = true;
-  }, [cropActive, textLayer, textContent, setActiveTab]);
+  }, [cropActive, textLayer, photo, photoOverrides, setActiveTab, setActiveTextLayer]);
 
   useEffect(() => {
     if (inlineEdit !== null) {
@@ -288,11 +337,14 @@ export default function CanvasStage() {
   }, [inlineEdit !== null]);
 
   const commitInlineEdit = useCallback(() => {
-    if (inlineEdit !== null && inlineEdit !== useAppStore.getState().textContent) {
-      commitTextContent(inlineEdit);
+    const st = useAppStore.getState();
+    const lid = inlineLayerId ?? activeTextLayerId;
+    if (inlineEdit !== null && inlineEdit !== inlineInitialRef.current && st.activePath && lid) {
+      st.setPhotoTextOverride(st.activePath, lid, { content: inlineEdit });
     }
     setInlineEdit(null);
-  }, [inlineEdit, commitTextContent]);
+    setInlineLayerId(null);
+  }, [inlineEdit, inlineLayerId, activeTextLayerId]);
 
   // --- Wheel handling (non-passive) -----------------------------------------
   useEffect(() => {
@@ -356,9 +408,29 @@ export default function CanvasStage() {
     };
   }, [commitInteraction]);
 
+  // Flush uncommitted quick-slider changes on photo switch or unmount.
+  useEffect(() => {
+    setQuickInteracting(false);
+    return () => {
+      commitInteraction();
+    };
+  }, [activePath, commitInteraction]);
+
+  useEffect(() => {
+    if (quickInteracting && cropActive === false && inlineEdit === null) {
+      setQuickDimMounted(true);
+      const raf = window.requestAnimationFrame(() => setQuickDimVisible(true));
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setQuickDimVisible(false);
+    const t = window.setTimeout(() => setQuickDimMounted(false), 200);
+    return () => window.clearTimeout(t);
+  }, [quickInteracting, cropActive, inlineEdit]);
+
   // --- Space-to-pan key tracking --------------------------------------------
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if (useAppStore.getState().recordingActionId != null) return;
       if (e.code === "Space" && !isEditableTarget(e.target)) {
         e.preventDefault();
         setSpaceDown(true);
@@ -542,16 +614,20 @@ export default function CanvasStage() {
     }
     const hit = hitTest(e.clientX, e.clientY);
     if (!hit) return;
-    if (hit.inText) setActiveTab("text");
+    if (hit.inText) {
+      if (hit.textLayerId) setActiveTextLayer(hit.textLayerId);
+      else setActiveTab("text");
+    }
     else if (hit.inPhoto) setActiveTab("photo");
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const hit = hitTest(e.clientX, e.clientY);
-    if (hit?.inText && textLayer) {
+    const targetLayer = (hit?.textLayerId ? allTextLayers.find((t) => t.id === hit.textLayerId) : undefined) ?? textLayer;
+    if (hit?.inText && targetLayer) {
       e.preventDefault();
       e.stopPropagation();
-      beginInlineEdit();
+      beginInlineEdit(targetLayer);
     }
   };
 
@@ -564,17 +640,13 @@ export default function CanvasStage() {
   const zoomPct = Math.round(scale * 100);
   const showSpinner = !hasCurrentPreview && !previewError;
   const customizedComp = Boolean(composition && (composition.cropRatio != null || Math.abs(composition.angle ?? 0) > 1e-4));
-  const coverHint = cropActive
-    ? "拖动画面微调位置 · 滚轮缩放取景"
-    : isCover
-      ? "拖动照片调整构图 · 滚轮缩放照片 · Ctrl+滚轮缩放视图"
-      : customizedComp
-        ? "已应用裁切/旋转 · 按 R 继续调整构图"
-        : "此边框完整保留原图 · 按 R 可裁切或旋转";
+  const cropShortcutLabel = useShortcutLabel("crop.toggle");
+  const quickHole = computeHoleRect(photoLayer?.frame ?? null, { left: imgLeft, top: imgTop, width: dispW, height: dispH }, { width: canvasW, height: canvasH });
 
+  const editLayer = (inlineLayerId ? allTextLayers.find((t) => t.id === inlineLayerId) : undefined) ?? textLayer;
   const inlineBox = (() => {
-    if (inlineEdit === null || !textLayer || !hasCurrentPreview) return null;
-    const b = textLayer.bounds;
+    if (inlineEdit === null || !editLayer || !hasCurrentPreview) return null;
+    const b = editLayer.bounds;
     return {
       left: imgLeft + b.x * scale,
       top: imgTop + b.y * scale,
@@ -666,6 +738,7 @@ export default function CanvasStage() {
                 e.preventDefault();
                 e.stopPropagation();
                 setInlineEdit(null);
+                setInlineLayerId(null);
               }
             }}
             onPointerDown={(e) => e.stopPropagation()}
@@ -680,9 +753,9 @@ export default function CanvasStage() {
               fontSize: inlineBox.fontSize,
               lineHeight: `${inlineBox.height}px`,
               fontFamily: `'${textFont.family}', 'Segoe Print', 'Microsoft YaHei', sans-serif`,
-              color: textLayer?.color ?? textColor,
+              color: editLayer?.color ?? textColor,
               // Keep the editor legible over both black cinema bars and white paper.
-              background: isLightHex(textLayer?.color ?? textColor) ? "rgba(12, 13, 15, 0.84)" : "rgba(255, 255, 255, 0.92)",
+              background: isLightHex(editLayer?.color ?? textColor) ? "rgba(12, 13, 15, 0.84)" : "rgba(255, 255, 255, 0.92)",
               caretColor: "rgb(var(--accent))",
             }}
             aria-label="编辑画布文字"
@@ -726,25 +799,40 @@ export default function CanvasStage() {
           onCancel={cancelCropDraft}
         />
 
-        {/* Hint pills */}
+        {/* Quick angle dimming during direct rotation (non-crop-draft) */}
+        {!cropActive && quickDimMounted && quickHole && viewport.w > 0 ? (
+          <div
+            className="pointer-events-none absolute inset-0 z-10 transition-opacity"
+            style={{ opacity: quickDimVisible ? 1 : 0, transitionDuration: "170ms" }}
+            data-testid="quick-rotate-dim"
+          >
+            <CropDimmingMask viewport={viewport} hole={quickHole} alpha={0.45} />
+          </div>
+        ) : null}
+
+        {/* Quick angle slider or inline edit hint */}
         {cropActive ? null : inlineEdit !== null ? (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-line bg-surface-app/90 px-3 py-1.5 text-ui-caption text-content-secondary shadow backdrop-blur">
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-line bg-surface-app/90 px-3 py-1.5 text-ui-caption text-content-secondary">
             Enter 确认 · Esc 取消
           </div>
         ) : hasCurrentPreview ? (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line/70 bg-surface-app/75 px-3 py-1.5 text-ui-caption text-content-secondary shadow backdrop-blur">
-            {isCover ? <Maximize2 size={11} className="text-accent-text" /> : <span className="h-1.5 w-1.5 rounded-full bg-success" />}
-            <span>{coverHint}</span>
-            <span className="text-content-faint">·</span>
-            <span>双击文字可直接编辑</span>
-          </div>
+          <QuickAngleSlider
+            angle={normalizeAngle(composition.angle ?? 0)}
+            onAngleLive={(angle) => {
+              if (!photo) return;
+              setCompositionLive(clampComposition({ ...composition, angle }));
+            }}
+            onCommit={commitInteraction}
+            onOpenCrop={() => enterCrop()}
+            onInteractingChange={setQuickInteracting}
+          />
         ) : null}
       </div>
 
       {/* Status bar */}
       <div className="flex min-h-[36px] shrink-0 items-center justify-between gap-3 border-t border-line/70 bg-surface-panel/95 px-3 py-1 text-ui-caption text-content-muted">
         <div className="flex shrink-0 items-center gap-1">
-          <Tooltip content={cropActive ? "确认裁切与旋转（Enter）" : "裁切与旋转（R）"}>
+          <Tooltip content={cropActive ? "确认裁切与旋转（Enter）" : `裁切与旋转（${cropShortcutLabel}）`}>
             <button
               type="button"
               onClick={() => (cropActive ? commitCropDraft() : enterCrop())}

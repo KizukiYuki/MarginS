@@ -1,5 +1,6 @@
 //! Placeholder variables for caption text.
 
+use ts_rs::TS;
 use crate::camera::camera_display;
 use crate::lens::lens_display;
 use crate::metadata::PhotoMetadata;
@@ -11,7 +12,7 @@ pub const SUPPORTED_VARIABLES: [&str; 15] = [
     "dateDot", "dateCompact", "year", "time", "author",
 ];
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedText {
     pub text: String,

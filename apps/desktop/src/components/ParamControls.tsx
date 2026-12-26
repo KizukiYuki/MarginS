@@ -14,7 +14,7 @@ export default function ParamSliderRow({
 }: {
   spec: ParamSpec;
   value: number;
-  pixelLabel?: string;
+  pixelLabel?: string | null;
   labelOverride?: string;
   onChange: (v: number) => void;
   onCommit: () => void;

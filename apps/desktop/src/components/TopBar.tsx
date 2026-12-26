@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { resolveTheme } from "../lib/appearance";
 import { pickFolder, pickPhotos } from "../lib/dialogs";
+import { useShortcutLabel } from "../lib/useShortcutLabel";
 import { useAppStore } from "../store/useAppStore";
 import { Tooltip } from "./ui";
 
@@ -57,6 +58,14 @@ export default function TopBar() {
   const activePath = useAppStore((s) => s.activePath);
   const systemDark = useSystemPrefersDark();
   const resolvedTheme = resolveTheme(themeMode, systemDark);
+  const settingsShortcut = useShortcutLabel("settings.open");
+  const exportShortcut = useShortcutLabel("export.open");
+  const importShortcut = useShortcutLabel("file.importPhotos");
+  const folderShortcut = useShortcutLabel("file.importFolder");
+  const pasteShortcut = useShortcutLabel("clipboard.pasteImage");
+  const closeShortcut = useShortcutLabel("file.closePhoto");
+  const undoShortcut = useShortcutLabel("edit.undo");
+  const redoShortcut = useShortcutLabel("edit.redo");
 
   const addPhotos = async () => {
     const paths = await pickPhotos();
@@ -88,18 +97,18 @@ export default function TopBar() {
         <div className="hidden h-5 w-px bg-line md:block" />
 
         <div className="flex items-center gap-2">
-          <Tooltip content="添加照片（Ctrl+O），支持 JPG / PNG / WebP / TIFF">
-            <button type="button" className="btn-secondary min-h-[36px] px-3.5 py-1.5" onClick={() => void addPhotos()} disabled={importing}>
+          <Tooltip content={`添加照片（${importShortcut}），支持 JPG / PNG / WebP / TIFF`}>
+            <button type="button" data-tour="import-entry" className="btn-secondary min-h-[36px] px-3.5 py-1.5" onClick={() => void addPhotos()} disabled={importing}>
               {importing ? <Loader2 size={14} className="spin-slow" /> : <ImagePlus size={14} />}
               <span className="hidden sm:inline">{importing ? "正在读取…" : "导入照片"}</span>
             </button>
           </Tooltip>
-          <Tooltip content="添加文件夹（Ctrl+Shift+O）">
+          <Tooltip content={`添加文件夹（${folderShortcut}）`}>
             <button type="button" className="icon-btn" onClick={() => void addFolder()} disabled={importing} aria-label="添加文件夹">
               <FolderPlus size={16} />
             </button>
           </Tooltip>
-          <Tooltip content="从剪贴板粘贴图片（Ctrl+V），截图或复制的图片会临时落盘加入会话">
+          <Tooltip content={`从剪贴板粘贴图片（${pasteShortcut}），截图或复制的图片会临时落盘加入会话`}>
             <button
               type="button"
               className="icon-btn"
@@ -123,7 +132,7 @@ export default function TopBar() {
                   <span className="hidden xl:inline">复制成品</span>
                 </button>
               </Tooltip>
-              <Tooltip content="关闭当前图片（Ctrl+W，不修改原文件）">
+              <Tooltip content={`关闭当前图片（${closeShortcut}，不修改原文件）`}>
                 <button
                   type="button"
                   className="icon-btn"
@@ -149,12 +158,12 @@ export default function TopBar() {
           <span className="mr-2 hidden max-w-[220px] truncate text-ui-caption text-content-muted 2xl:inline">{lastHistoryNotice}</span>
         ) : null}
         <div className="flex items-center border border-line bg-surface-app">
-          <Tooltip content={undoLabel ? `撤销：${undoLabel}（Ctrl+Z）` : "没有可撤销的操作"}>
+          <Tooltip content={undoLabel ? `撤销：${undoLabel}（${undoShortcut}）` : "没有可撤销的操作"}>
             <button type="button" className="icon-btn border-0 border-r border-line" onClick={undo} disabled={!canUndo} aria-label="撤销">
               <Undo2 size={15} />
             </button>
           </Tooltip>
-          <Tooltip content={redoLabel ? `重做：${redoLabel}（Ctrl+Y）` : "没有可重做的操作"}>
+          <Tooltip content={redoLabel ? `重做：${redoLabel}（${redoShortcut}）` : "没有可重做的操作"}>
             <button type="button" className="icon-btn border-0" onClick={redo} disabled={!canRedo} aria-label="重做">
               <Redo2 size={15} />
             </button>
@@ -171,16 +180,17 @@ export default function TopBar() {
             {resolvedTheme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </Tooltip>
-        <Tooltip content="设置（Ctrl+,）">
+        <Tooltip content={`设置（${settingsShortcut}）`}>
           <button type="button" className="icon-btn" onClick={openSettings} aria-label="设置">
             <Settings size={16} />
           </button>
         </Tooltip>
 
         <div className="ml-2">
-          <Tooltip content={photosCount === 0 ? "先添加照片，再导出" : "导出设置与批量输出（Ctrl+E）"}>
+          <Tooltip content={photosCount === 0 ? "先添加照片，再导出" : `导出设置与批量输出（${exportShortcut}）`}>
             <button
               type="button"
+              data-tour="export-button"
               className="btn-primary min-w-[124px] px-6 py-2"
               disabled={photosCount === 0}
               onClick={openExportPanel}

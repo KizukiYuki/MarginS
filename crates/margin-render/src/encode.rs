@@ -1,6 +1,68 @@
 //! JPEG/PNG encoders for preview frames and exported images.
 
 use crate::gpu::RenderError;
+use std::sync::OnceLock;
+
+pub fn srgb_icc_bytes() -> &'static [u8] {
+    static ICC: OnceLock<Vec<u8>> = OnceLock::new();
+    ICC.get_or_init(|| {
+        lcms2::Profile::new_srgb()
+            .icc()
+            .unwrap_or_else(|_| Vec::new())
+    })
+}
+
+/// Inject an ICC_PROFILE APP2 segment right after the JPEG SOI marker.
+pub fn inject_jpeg_icc_app2(jpeg: &[u8], icc: &[u8]) -> Vec<u8> {
+    if icc.is_empty() || jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return jpeg.to_vec();
+    }
+    let seg_len = 14usize + icc.len();
+    if seg_len > 65535 {
+        return jpeg.to_vec();
+    }
+    let mut out = Vec::with_capacity(jpeg.len() + seg_len + 4);
+    out.extend_from_slice(&jpeg[..2]);
+    out.extend_from_slice(&[0xFF, 0xE2]);
+    out.extend_from_slice(&(seg_len as u16).to_be_bytes());
+    out.extend_from_slice(b"ICC_PROFILE\0");
+    out.push(1);
+    out.push(1);
+    out.extend_from_slice(icc);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+/// Build a valid zlib stream using uncompressed deflate stored blocks (no extra crates).
+fn zlib_store(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    if data.is_empty() {
+        out.extend_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0xFF]);
+    } else {
+        let chunks = data.chunks(65535);
+        let count = chunks.len();
+        for (idx, chunk) in chunks.enumerate() {
+            let final_block = idx + 1 == count;
+            out.push(if final_block { 1 } else { 0 });
+            let len = chunk.len() as u16;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(!len).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+    }
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
 
 fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
     let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
@@ -35,7 +97,7 @@ pub fn encode_preview_jpeg(
             jpeg_encoder::ColorType::Rgb,
         )
         .map_err(|e| RenderError::Stage(format!("预览 JPEG 编码失败：{e}")))?;
-    Ok(out)
+    Ok(inject_jpeg_icc_app2(&out, srgb_icc_bytes()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +145,15 @@ pub fn encode_export_with_quality(
                 let mut writer = encoder
                     .write_header()
                     .map_err(|e| RenderError::Stage(format!("PNG 头写入失败：{e}")))?;
+                let icc = srgb_icc_bytes();
+                if !icc.is_empty() {
+                    let mut iccp = Vec::with_capacity(6 + icc.len());
+                    iccp.extend_from_slice(b"sRGB\0\0");
+                    iccp.extend_from_slice(&zlib_store(icc));
+                    writer
+                        .write_chunk(png::chunk::iCCP, &iccp)
+                        .map_err(|e| RenderError::Stage(format!("PNG iCCP 写入失败：{e}")))?;
+                }
                 writer
                     .write_image_data(rgba)
                     .map_err(|e| RenderError::Stage(format!("PNG 编码失败：{e}")))?;
@@ -108,4 +179,76 @@ fn encode_webp_lossy(rgba: &[u8], width: u32, height: u32, quality: u8) -> Resul
             .map_err(|e| RenderError::Stage(format!("WebP 编码失败：{e}")))?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod icc_tests {
+    use super::*;
+
+    fn inflate_zlib_stored(z: &[u8]) -> Vec<u8> {
+        assert!(z.len() > 6);
+        let mut i = 2usize;
+        let mut out = Vec::new();
+        loop {
+            let hdr = z[i];
+            i += 1;
+            let len = u16::from_le_bytes([z[i], z[i + 1]]) as usize;
+            let nlen = u16::from_le_bytes([z[i + 2], z[i + 3]]);
+            assert_eq!(len as u16, !nlen);
+            i += 4;
+            out.extend_from_slice(&z[i..i + len]);
+            i += len;
+            if hdr & 1 == 1 {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn jpeg_carries_valid_srgb_app2_profile() {
+        let rgba = vec![120u8; 16 * 16 * 4];
+        let jpg = encode_export(&rgba, 16, 16, ExportFormat::Jpeg).unwrap();
+        assert_eq!(&jpg[..4], &[0xFF, 0xD8, 0xFF, 0xE2]);
+        let seg_len = u16::from_be_bytes([jpg[4], jpg[5]]) as usize;
+        assert_eq!(&jpg[6..18], b"ICC_PROFILE\0");
+        assert_eq!(&jpg[18..20], &[1, 1]);
+        let profile_bytes = &jpg[20..4 + seg_len];
+        let prof = lcms2::Profile::new_icc(profile_bytes).expect("valid embedded ICC");
+        assert_eq!(prof.color_space(), lcms2::Profile::new_srgb().color_space());
+    }
+
+    #[test]
+    fn png_carries_iccp_chunk_with_srgb_profile_and_decodes_cleanly() {
+        let rgba = vec![180u8; 8 * 8 * 4];
+        let png_bytes = encode_export(&rgba, 8, 8, ExportFormat::Png).unwrap();
+        let mut pos = 8usize;
+        let mut found_iccp = false;
+        let mut found_srgb = false;
+        while pos + 8 <= png_bytes.len() {
+            let len = u32::from_be_bytes([png_bytes[pos], png_bytes[pos + 1], png_bytes[pos + 2], png_bytes[pos + 3]]) as usize;
+            let ty = &png_bytes[pos + 4..pos + 8];
+            if ty == b"sRGB" {
+                found_srgb = true;
+            }
+            if ty == b"iCCP" {
+                let data = &png_bytes[pos + 8..pos + 8 + len];
+                assert_eq!(&data[..6], b"sRGB\0\0");
+                let raw = inflate_zlib_stored(&data[6..]);
+                assert_eq!(raw, srgb_icc_bytes());
+                assert!(lcms2::Profile::new_icc(&raw).is_ok());
+                found_iccp = true;
+            }
+            pos += 12 + len;
+            if ty == b"IEND" {
+                break;
+            }
+        }
+        assert!(found_iccp && found_srgb);
+        let dec = png::Decoder::new(std::io::Cursor::new(&png_bytes));
+        let mut r = dec.read_info().unwrap();
+        let mut buf = vec![0u8; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (8, 8));
+    }
 }

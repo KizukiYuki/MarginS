@@ -73,6 +73,9 @@ fn main() {
         composition: Composition { angle, crop_ratio, ..Default::default() },
         preview: mode == "preview",
         max_dimension: None,
+        text_layers: Default::default(),
+        brand_logo: None,
+        custom_logo: None,
     };
 
     if mode == "preview" {
@@ -93,6 +96,7 @@ fn main() {
                 target_height: th,
                 cover_bitmap: None,
                 preview: true,
+                image_bitmaps: None,
             })
             .expect("render");
         let jpeg = encode_preview_jpeg(&out.rgba, out.width, out.height, 90).unwrap();

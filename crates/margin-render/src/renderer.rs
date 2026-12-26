@@ -5,6 +5,9 @@
 use crate::encode::{encode_export, encode_preview_jpeg, ExportFormat};
 use crate::fonts::FontCatalog;
 use crate::gpu::{GpuInfo, GpuRenderer, RenderError, RenderTimings, SourceBitmap};
+use crate::logos::ImageBitmapData;
+use std::collections::HashMap;
+use std::sync::Arc;
 use crate::text::{RasterizedText, TextDiagnostics, TextEngine};
 use margin_domain::{RectF, ResolvedLayer, SceneRequest, SolvedLayout, SourceSize};
 use serde::{Deserialize, Serialize};
@@ -27,6 +30,8 @@ pub struct RenderInput<'a> {
     /// Export-quality pre-cropped slot bitmap for `cover` photo layers.
     pub cover_bitmap: Option<SourceBitmap<'a>>,
     pub preview: bool,
+    /// Optional extra image bitmaps keyed by layer `source` (package assets or custom watermark).
+    pub image_bitmaps: Option<&'a HashMap<String, Arc<ImageBitmapData>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +110,7 @@ impl SceneRenderer {
             input.target_height,
             input.cover_bitmap,
             &texts,
+            input.image_bitmaps,
             input.preview,
         )?;
         let text_infos: Vec<TextRenderInfo> = texts
@@ -163,6 +169,7 @@ pub fn render_scene_preview_jpeg(
         target_height: th,
         cover_bitmap: None,
         preview: true,
+        image_bitmaps: None,
     })?;
     let jpeg = encode_preview_jpeg(&out.rgba, out.width, out.height, quality)?;
     Ok((jpeg, out))
@@ -186,6 +193,7 @@ pub fn render_scene_export(
         target_height: layout.canvas.height,
         cover_bitmap,
         preview: false,
+        image_bitmaps: None,
     })?;
     let bytes = encode_export(&out.rgba, out.width, out.height, format)?;
     Ok((bytes, out))

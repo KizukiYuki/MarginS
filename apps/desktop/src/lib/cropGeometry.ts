@@ -18,16 +18,84 @@ export interface CropWindowGeometry {
   rotated: boolean;
 }
 
-export const CROP_PRESETS: { key: string; label: string; ratio: number | null; kind: "default" | "ratio" | "free" }[] = [
-  { key: "default", label: "跟随默认", ratio: null, kind: "default" },
-  { key: "original", label: "原比例", ratio: -1, kind: "ratio" },
-  { key: "1:1", label: "1:1", ratio: 1, kind: "ratio" },
-  { key: "4:3", label: "4:3", ratio: 4 / 3, kind: "ratio" },
-  { key: "3:4", label: "3:4", ratio: 3 / 4, kind: "ratio" },
-  { key: "16:9", label: "16:9", ratio: 16 / 9, kind: "ratio" },
-  { key: "9:16", label: "9:16", ratio: 9 / 16, kind: "ratio" },
-  { key: "free", label: "自由", ratio: null, kind: "free" },
+export interface CropPreset {
+  key: string;
+  label: string;
+  kind: "default" | "original" | "ratio" | "free";
+  ratio?: number;
+  row?: 1 | 2;
+  quick?: boolean;
+}
+
+export const CROP_PRESETS: CropPreset[] = [
+  { key: "default", label: "跟随默认", kind: "default", row: 1 },
+  { key: "original", label: "原比例", kind: "original", row: 1 },
+  { key: "1:1", label: "1:1", kind: "ratio", ratio: 1, row: 1, quick: true },
+  { key: "4:3", label: "4:3", kind: "ratio", ratio: 4 / 3, row: 1, quick: true },
+  { key: "3:4", label: "3:4", kind: "ratio", ratio: 3 / 4, row: 1, quick: true },
+  { key: "16:9", label: "16:9", kind: "ratio", ratio: 16 / 9, row: 2, quick: true },
+  { key: "9:16", label: "9:16", kind: "ratio", ratio: 9 / 16, row: 2, quick: true },
+  { key: "2.35:1", label: "2.35:1", kind: "ratio", ratio: 2.35, row: 2, quick: true },
+  { key: "1:2.35", label: "1:2.35", kind: "ratio", ratio: 1 / 2.35, row: 2, quick: true },
+  { key: "free", label: "自由", kind: "free", row: 1 },
 ];
+
+export function resolvePresetRatio(
+  preset: CropPreset,
+  sourceW: number,
+  sourceH: number,
+  currentEffectiveRatio?: number,
+): number | null {
+  switch (preset.kind) {
+    case "default":
+      return null;
+    case "original":
+      return sourceW > 0 && sourceH > 0 ? sourceW / sourceH : null;
+    case "ratio":
+      return preset.ratio ?? null;
+    case "free":
+      return currentEffectiveRatio ?? (sourceW > 0 && sourceH > 0 ? sourceW / sourceH : 1);
+  }
+}
+
+export function getActivePresetKey(composition: Partial<Composition> | null | undefined, sourceW: number, sourceH: number): string {
+  const r = clampCropRatio(composition?.cropRatio);
+  if (r === null) return "default";
+  for (const p of CROP_PRESETS) {
+    if (p.kind !== "original" && p.kind !== "ratio") continue;
+    const target = p.kind === "original" ? sourceW / Math.max(1, sourceH) : p.ratio!;
+    if (Math.abs(r - target) < 1e-4) return p.key;
+  }
+  return "free";
+}
+
+export function applyCropPreset(
+  composition: Partial<Composition>,
+  presetKey: string,
+  sourceW: number,
+  sourceH: number,
+): Partial<Composition> {
+  const preset = CROP_PRESETS.find((p) => p.key === presetKey);
+  if (!preset) return {};
+  if (preset.kind === "free") {
+    const win = computeCropWindow(sourceW, sourceH, sourceW / Math.max(1, sourceH), composition);
+    return { cropRatio: clampCropRatio(win.ratio) };
+  }
+  const ratio = resolvePresetRatio(preset, sourceW, sourceH);
+  return { cropRatio: ratio === null ? null : clampCropRatio(ratio), zoom: 1 };
+}
+
+export function invertCropRatio(
+  composition: Partial<Composition>,
+  sourceW: number,
+  sourceH: number,
+  defaultRatio: number,
+): Partial<Composition> {
+  const win = computeCropWindow(sourceW, sourceH, defaultRatio, composition);
+  const effR = win.ratio;
+  if (!Number.isFinite(effR) || effR <= 0 || Math.abs(effR - 1) < 1e-6) return {};
+  return { cropRatio: clampCropRatio(1 / effR), zoom: 1 };
+}
 
 export function normalizeAngle(angle: number): number {
   if (!Number.isFinite(angle)) return 0;

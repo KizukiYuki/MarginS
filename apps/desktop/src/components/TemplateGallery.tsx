@@ -269,7 +269,7 @@ export default function TemplateGallery() {
             <div className="mb-2.5 flex items-center gap-2">
               <span className="section-label">内置边框</span>
               <div className="h-px flex-1 bg-line/60" />
-              <span className="text-ui-micro text-content-faint">模糊包围 · 相纸留白 · 宽银幕构图</span>
+              <span className="text-ui-micro text-content-faint">模糊包围 · 相纸留白 · 卡纸装裱 · 胶片细线 · 宽银幕</span>
             </div>
             <div className="grid grid-cols-3 gap-3">{builtins.map(renderCard)}</div>
           </div>

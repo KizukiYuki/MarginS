@@ -8,10 +8,13 @@
 //!  3. text layers from Swash RGBA bitmaps
 //!  4. readback RGBA8
 
+use crate::logos::{builtin_logo_bitmaps, ImageBitmapData};
 use crate::text::RasterizedText;
-use margin_domain::{parse_color, Composition, ResolvedLayer, SolvedLayout};
+use margin_domain::{parse_color, Composition, RectF, ResolvedLayer, SolvedLayout};
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -161,6 +164,142 @@ fn fs_solid(in: VsOut) -> @location(0) vec4<f32> {
     return color;
 }
 "#;
+
+const IMAGE_SHADER: &str = r#"
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+struct ImageParams {
+    tint: vec4<f32>,
+    geom: vec4<f32>,
+};
+
+@vertex
+fn vs_quad(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>) -> VsOut {
+    var out: VsOut;
+    out.pos = vec4<f32>(pos, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<uniform> p: ImageParams;
+
+@fragment
+fn fs_image(in: VsOut) -> @location(0) vec4<f32> {
+    let smp = textureSample(t, s, in.uv);
+    var cov = 1.0;
+    let radius = min(p.geom.y, min(p.geom.z, p.geom.w) * 0.5);
+    if (radius > 0.01) {
+        let local = in.uv * p.geom.zw;
+        let halfSize = p.geom.zw * 0.5;
+        let q = abs(local - halfSize) - (halfSize - vec2<f32>(radius));
+        let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+        cov = clamp(0.5 - d, 0.0, 1.0);
+    }
+    let alpha = smp.a * p.tint.w * cov;
+    if (p.geom.x > 0.5) {
+        return vec4<f32>(p.tint.rgb, alpha);
+    }
+    return vec4<f32>(smp.rgb, alpha);
+}
+"#;
+
+const SDF_SHADER: &str = r#"
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+struct SdfParams {
+    color: vec4<f32>,
+    stroke_color: vec4<f32>,
+    geom: vec4<f32>,
+    rect: vec4<f32>,
+};
+
+@vertex
+fn vs_quad(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>) -> VsOut {
+    var out: VsOut;
+    out.pos = vec4<f32>(pos, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<uniform> p: SdfParams;
+
+@fragment
+fn fs_photo_sdf(in: VsOut) -> @location(0) vec4<f32> {
+    let tex = textureSample(t, s, in.uv);
+    let size = p.geom.xy;
+    let halfSize = size * 0.5;
+    let r = min(p.geom.z, min(size.x, size.y) * 0.5);
+    let sw = min(p.geom.w, min(size.x, size.y) * 0.5);
+    let local = in.pos.xy - p.rect.xy - halfSize;
+
+    let qo = abs(local) - (halfSize - vec2<f32>(r));
+    let d_outer = length(max(qo, vec2<f32>(0.0))) + min(max(qo.x, qo.y), 0.0) - r;
+    let co = clamp(0.5 - d_outer, 0.0, 1.0);
+
+    var ci = co;
+    if (sw > 0.01) {
+        let ri = max(r - sw, 0.0);
+        let qi = abs(local) - ((halfSize - vec2<f32>(sw)) - vec2<f32>(ri));
+        let di = length(max(qi, vec2<f32>(0.0))) + min(max(qi.x, qi.y), 0.0) - ri;
+        ci = clamp(0.5 - di, 0.0, 1.0);
+    }
+    let cr = max(co - ci, 0.0);
+    let sa = p.stroke_color.a;
+    let alpha_out = tex.a * ci + sa * cr;
+    let pm = tex.rgb * (tex.a * ci) + p.stroke_color.rgb * (sa * cr);
+    let rgb_out = pm / max(alpha_out, 0.00001);
+    return vec4<f32>(rgb_out, alpha_out);
+}
+"#;
+
+// Shape-only SDF pipeline needs a uniform-only bind group (no texture bindings).
+const SHAPE_SDF_SHADER: &str = r#"
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+struct SdfParams {
+    color: vec4<f32>,
+    stroke_color: vec4<f32>,
+    geom: vec4<f32>,
+    rect: vec4<f32>,
+};
+
+@vertex
+fn vs_quad(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>) -> VsOut {
+    var out: VsOut;
+    out.pos = vec4<f32>(pos, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@group(0) @binding(0) var<uniform> p: SdfParams;
+
+@fragment
+fn fs_shape_sdf(in: VsOut) -> @location(0) vec4<f32> {
+    let size = p.geom.xy;
+    let halfSize = size * 0.5;
+    let r = min(p.geom.z, min(size.x, size.y) * 0.5);
+    let local = in.pos.xy - p.rect.xy - halfSize;
+    let q = abs(local) - (halfSize - vec2<f32>(r));
+    let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    let cov = clamp(0.5 - d, 0.0, 1.0);
+    return vec4<f32>(p.color.rgb, p.color.a * cov);
+}
+"#;
+
+
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2];
@@ -364,14 +503,27 @@ pub struct GpuRenderer {
     tex_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     solid_pipeline: wgpu::RenderPipeline,
+    image_pipeline: wgpu::RenderPipeline,
+    photo_sdf_pipeline: wgpu::RenderPipeline,
+    shape_sdf_pipeline: wgpu::RenderPipeline,
     tex_layout: wgpu::BindGroupLayout,
     blur_layout: wgpu::BindGroupLayout,
     solid_layout: wgpu::BindGroupLayout,
+    image_layout: wgpu::BindGroupLayout,
+    shape_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     source_cache: RefCell<Option<SourceTexCache>>,
     target_cache: RefCell<Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>>,
     readback_cache: RefCell<Option<(u64, wgpu::Buffer)>>,
     proxy_pool: RefCell<Option<ProxyPool>>,
+    image_cache: RefCell<HashMap<String, CachedImageTex>>,
+}
+
+struct CachedImageTex {
+    w: u32,
+    h: u32,
+    fp: u64,
+    tex: wgpu::Texture,
 }
 
 impl GpuRenderer {
@@ -432,6 +584,18 @@ impl GpuRenderer {
             label: Some("margins-solid"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SOLID_SHADER)),
         });
+        let image_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("margins-image"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(IMAGE_SHADER)),
+        });
+        let sdf_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("margins-photo-sdf"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SDF_SHADER)),
+        });
+        let shape_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("margins-shape-sdf"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHAPE_SDF_SHADER)),
+        });
 
         let texture_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -470,6 +634,14 @@ impl GpuRenderer {
         });
         let solid_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("margins-solid-bgl"),
+            entries: &[uniform_entry(0)],
+        });
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("margins-image-bgl"),
+            entries: &[texture_entry(0), sampler_entry(1), uniform_entry(2)],
+        });
+        let shape_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("margins-shape-bgl"),
             entries: &[uniform_entry(0)],
         });
 
@@ -526,6 +698,9 @@ impl GpuRenderer {
         let tex_pipeline = make_pipeline("margins-tex-pipeline", &tex_module, "fs_tex", &tex_layout);
         let blur_pipeline = make_pipeline("margins-blur-pipeline", &blur_module, "fs_blur", &blur_layout);
         let solid_pipeline = make_pipeline("margins-solid-pipeline", &solid_module, "fs_solid", &solid_layout);
+        let image_pipeline = make_pipeline("margins-image-pipeline", &image_module, "fs_image", &image_layout);
+        let photo_sdf_pipeline = make_pipeline("margins-photo-sdf-pipeline", &sdf_module, "fs_photo_sdf", &image_layout);
+        let shape_sdf_pipeline = make_pipeline("margins-shape-sdf-pipeline", &shape_module, "fs_shape_sdf", &shape_layout);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("margins-sampler"),
@@ -545,14 +720,20 @@ impl GpuRenderer {
             tex_pipeline,
             blur_pipeline,
             solid_pipeline,
+            image_pipeline,
+            photo_sdf_pipeline,
+            shape_sdf_pipeline,
             tex_layout,
             blur_layout,
             solid_layout,
+            image_layout,
+            shape_layout,
             sampler,
             source_cache: RefCell::new(None),
             target_cache: RefCell::new(None),
             readback_cache: RefCell::new(None),
             proxy_pool: RefCell::new(None),
+            image_cache: RefCell::new(HashMap::new()),
         })
     }
 
@@ -613,6 +794,58 @@ impl GpuRenderer {
         })
     }
 
+    fn bind_image(&self, view: &wgpu::TextureView, uniform: &wgpu::Buffer) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("margins-image-bg"),
+            layout: &self.image_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
+            ],
+        })
+    }
+
+    fn bind_shape(&self, uniform: &wgpu::Buffer) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("margins-shape-bg"),
+            layout: &self.shape_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        })
+    }
+
+    fn image_texture_cached(
+        &self,
+        source_key: &str,
+        bmp: &ImageBitmapData,
+        uniform: &wgpu::Buffer,
+    ) -> (wgpu::Texture, wgpu::BindGroup) {
+        let fp = sample_fingerprint(&bmp.pixels) ^ ((bmp.width as u64) << 32) ^ bmp.height as u64;
+        let mut guard = self.image_cache.borrow_mut();
+        let valid = guard
+            .get(source_key)
+            .map(|c| c.w == bmp.width && c.h == bmp.height && c.fp == fp)
+            .unwrap_or(false);
+        if !valid {
+            let tex = create_texture(
+                &self.device,
+                bmp.width,
+                bmp.height,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                "margins-image-src",
+            );
+            upload_texture(&self.queue, &tex, bmp.width, bmp.height, &bmp.pixels);
+            guard.insert(
+                source_key.to_string(),
+                CachedImageTex { w: bmp.width, h: bmp.height, fp, tex },
+            );
+        }
+        let entry = guard.get(source_key).unwrap();
+        // Build a fresh bind group for the per-layer uniform buffer (texture view cached).
+        let bg_uniform = self.bind_image(&view_of(&entry.tex), uniform);
+        (entry.tex.clone(), bg_uniform)
+    }
+
     fn vertex_buffer(&self, verts: &[f32; 24]) -> wgpu::Buffer {
         use wgpu::util::DeviceExt;
         self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -645,6 +878,7 @@ impl GpuRenderer {
         target_height: u32,
         cover_bitmap: Option<SourceBitmap<'_>>,
         text_layers: &[RasterizedText],
+        image_bitmaps: Option<&HashMap<String, Arc<ImageBitmapData>>>,
         preview: bool,
     ) -> Result<GpuRenderOutput, RenderError> {
         let total_start = std::time::Instant::now();
@@ -981,42 +1215,32 @@ impl GpuRenderer {
             tgt_hf,
             [0.0, 0.0, 1.0, 1.0],
         ));
-        // Pre-create per-layer vertex buffers so they outlive the render pass.
-        let mut photo_vbs: Vec<wgpu::Buffer> = Vec::new();
-        for layer in &layout.layers {
-            if let ResolvedLayer::Photo { frame, cover, .. } = layer {
-                let x = (frame.x * sx) as f32;
-                let y = (frame.y * sy) as f32;
-                let w = (frame.w * sx) as f32;
-                let h = (frame.h * sy) as f32;
-                if cover_bitmap.is_none() {
-                    if let Some(cov) = cover {
-                        if let Some(quad) = cov.quad_src {
-                            let uv_corners = quad.map(|p| {
-                                [((p[0] / sw as f64).clamp(0.0, 1.0)) as f32, ((p[1] / sh as f64).clamp(0.0, 1.0)) as f32]
-                            });
-                            photo_vbs.push(self.vertex_buffer(&quad_vertices_uv_corners(
-                                x, y, w, h, tgt_wf, tgt_hf, uv_corners,
-                            )));
-                            continue;
-                        }
-                        let uv = [
-                            (cov.src_x / sw as f64) as f32,
-                            (cov.src_y / sh as f64) as f32,
-                            ((cov.src_x + cov.src_w) / sw as f64) as f32,
-                            ((cov.src_y + cov.src_h) / sh as f64) as f32,
-                        ];
-                        photo_vbs.push(self.vertex_buffer(&quad_vertices_pixels(
-                            x, y, w, h, tgt_wf, tgt_hf, uv,
-                        )));
-                        continue;
-                    }
-                }
-                photo_vbs.push(self.vertex_buffer(&quad_vertices_pixels(
-                    x, y, w, h, tgt_wf, tgt_hf, [0.0, 0.0, 1.0, 1.0],
-                )));
+        // Pre-build per-layer draw resources aligned to layout.layers indices (z-order = array order).
+        enum PipelineKind { Tex, Image, PhotoSdf, ShapeSdf }
+        struct LayerDraw {
+            kind: PipelineKind,
+            vb: wgpu::Buffer,
+            bg: wgpu::BindGroup,
+        }
+
+        fn contain_frame(frame: RectF, img_ratio: f64) -> (f32, f32, f32, f32, [f32; 4]) {
+            let target_ratio = (frame.w / frame.h.max(1e-9)) as f64;
+            let r = if img_ratio.is_finite() && img_ratio > 0.0 { img_ratio } else { 1.0 };
+            if target_ratio > r {
+                let w = (frame.h * r) as f32;
+                ((frame.x + (frame.w - w as f64) * 0.5) as f32, frame.y as f32, w, frame.h as f32, [0.0, 0.0, 1.0, 1.0])
+            } else {
+                let h = (frame.w / r) as f32;
+                (frame.x as f32, (frame.y + (frame.h - h as f64) * 0.5) as f32, frame.w as f32, h, [0.0, 0.0, 1.0, 1.0])
             }
         }
+
+        let mut keep_textures: Vec<wgpu::Texture> = Vec::new();
+        let text_index_by_id: HashMap<&str, usize> = text_layers
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.as_str(), i))
+            .collect();
         let text_vbs: Vec<wgpu::Buffer> = text_layers
             .iter()
             .map(|t| {
@@ -1031,6 +1255,163 @@ impl GpuRenderer {
                 ))
             })
             .collect();
+        let builtin_logos = builtin_logo_bitmaps();
+
+        use wgpu::util::DeviceExt;
+        let mut layer_draws: Vec<Option<LayerDraw>> = Vec::with_capacity(layout.layers.len());
+        for layer in &layout.layers {
+            match layer {
+                ResolvedLayer::Backdrop { .. } => layer_draws.push(None),
+                ResolvedLayer::Photo { frame, cover, corner_radius, stroke_width, stroke_color, .. } => {
+                    let x = (frame.x * sx) as f32;
+                    let y = (frame.y * sy) as f32;
+                    let w = (frame.w * sx) as f32;
+                    let h = (frame.h * sy) as f32;
+                    let verts = if cover_bitmap.is_none() {
+                        if let Some(cov) = cover {
+                            if let Some(quad) = cov.quad_src {
+                                let uv_corners = quad.map(|p| {
+                                    [((p[0] / sw as f64).clamp(0.0, 1.0)) as f32, ((p[1] / sh as f64).clamp(0.0, 1.0)) as f32]
+                                });
+                                quad_vertices_uv_corners(x, y, w, h, tgt_wf, tgt_hf, uv_corners)
+                            } else {
+                                let uv = [
+                                    (cov.src_x / sw as f64) as f32,
+                                    (cov.src_y / sh as f64) as f32,
+                                    ((cov.src_x + cov.src_w) / sw as f64) as f32,
+                                    ((cov.src_y + cov.src_h) / sh as f64) as f32,
+                                ];
+                                quad_vertices_pixels(x, y, w, h, tgt_wf, tgt_hf, uv)
+                            }
+                        } else {
+                            quad_vertices_pixels(x, y, w, h, tgt_wf, tgt_hf, [0.0, 0.0, 1.0, 1.0])
+                        }
+                    } else {
+                        quad_vertices_pixels(x, y, w, h, tgt_wf, tgt_hf, [0.0, 0.0, 1.0, 1.0])
+                    };
+                    let vb = self.vertex_buffer(&verts);
+                    let cr_px = (corner_radius * sx.min(sy)) as f32;
+                    let sw_px = (stroke_width * sx.min(sy)) as f32;
+                    if cr_px > 0.05 || sw_px > 0.05 {
+                        let stroke_rgba = stroke_color
+                            .as_deref()
+                            .and_then(|c| parse_color(c).ok())
+                            .unwrap_or([0, 0, 0, 0]);
+                        let params = [
+                            1.0f32, 1.0, 1.0, 1.0,
+                            stroke_rgba[0] as f32 / 255.0, stroke_rgba[1] as f32 / 255.0, stroke_rgba[2] as f32 / 255.0, stroke_rgba[3] as f32 / 255.0,
+                            w, h, cr_px, if stroke_color.is_some() { sw_px } else { 0.0 },
+                            x, y, 0.0, 0.0,
+                        ];
+                        let ub = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("margins-photo-sdf-u"),
+                            contents: bytemuck::cast_slice(&params),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                        let bg = if let Some((tex, _)) = &cover_upload {
+                            self.bind_image(&view_of(tex), &ub)
+                        } else {
+                            let view = self.source_cache.borrow().as_ref().unwrap().tex.create_view(&wgpu::TextureViewDescriptor::default());
+                            self.bind_image(&view, &ub)
+                        };
+                        layer_draws.push(Some(LayerDraw { kind: PipelineKind::PhotoSdf, vb, bg }));
+                    } else {
+                        let bg = if let Some((_tex, bg)) = &cover_upload { bg.clone() } else { source_bg.clone() };
+                        layer_draws.push(Some(LayerDraw { kind: PipelineKind::Tex, vb, bg }));
+                    }
+                }
+                ResolvedLayer::Image { frame, source, fit, opacity, tint, corner_radius, .. } => {
+                    let bmp = image_bitmaps
+                        .and_then(|m| m.get(source))
+                        .cloned()
+                        .or_else(|| builtin_logos.get(source).cloned());
+                    if let Some(bmp) = bmp {
+                        let frame_px = RectF { x: frame.x * sx, y: frame.y * sy, w: frame.w * sx, h: frame.h * sy };
+                        let ratio = bmp.width as f64 / bmp.height.max(1) as f64;
+                        let (dx, dy, dw, dh, uv) = if fit == "cover" {
+                            let fr = frame_px.w as f64 / frame_px.h.max(1e-9) as f64;
+                            let (u0, v0, u1, v1) = if ratio > fr {
+                                let vis = fr / ratio;
+                                (((1.0 - vis) * 0.5) as f32, 0.0, ((1.0 + vis) * 0.5) as f32, 1.0)
+                            } else {
+                                let vis = ratio / fr;
+                                (0.0, ((1.0 - vis) * 0.5) as f32, 1.0, ((1.0 + vis) * 0.5) as f32)
+                            };
+                            (frame_px.x as f32, frame_px.y as f32, frame_px.w as f32, frame_px.h as f32, [u0, v0, u1, v1])
+                        } else {
+                            contain_frame(frame_px, ratio)
+                        };
+                        let tint_rgba = tint.as_deref().and_then(|t| parse_color(t).ok());
+                        let tint_flag = if tint_rgba.is_some() { 1.0 } else { 0.0 };
+                        let tc = tint_rgba.unwrap_or([255, 255, 255, 255]);
+                        let cr_px = (*corner_radius as f64 * sx.min(sy)) as f32;
+                        let params = [
+                            tc[0] as f32 / 255.0, tc[1] as f32 / 255.0, tc[2] as f32 / 255.0, *opacity as f32,
+                            tint_flag, cr_px, dw, dh,
+                        ];
+                        let ub = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("margins-image-u"),
+                            contents: bytemuck::cast_slice(&params),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                        let (tex, bg) = self.image_texture_cached(source, &bmp, &ub);
+                        keep_textures.push(tex);
+                        layer_draws.push(Some(LayerDraw {
+                            kind: PipelineKind::Image,
+                            vb: self.vertex_buffer(&quad_vertices_pixels(dx, dy, dw, dh, tgt_wf, tgt_hf, uv)),
+                            bg,
+                        }));
+                    } else {
+                        layer_draws.push(None);
+                    }
+                }
+                ResolvedLayer::Shape { frame, color, opacity, corner_radius, .. } => {
+                    let c = parse_color(color).unwrap_or([0, 0, 0, 255]);
+                    let w = (frame.w * sx) as f32;
+                    let h = (frame.h * sy) as f32;
+                    let x = (frame.x * sx) as f32;
+                    let y = (frame.y * sy) as f32;
+                    let cr_px = (corner_radius * sx.min(sy)) as f32;
+                    let params = [
+                        c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, (c[3] as f32 / 255.0) * *opacity as f32,
+                        0.0, 0.0, 0.0, 0.0,
+                        w, h, cr_px, 0.0,
+                        x, y, 1.0, 1.0,
+                    ];
+                    let ub = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("margins-shape-u"),
+                        contents: bytemuck::cast_slice(&params),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+                    let bg = self.bind_shape(&ub);
+                    layer_draws.push(Some(LayerDraw {
+                        kind: PipelineKind::ShapeSdf,
+                        vb: self.vertex_buffer(&quad_vertices_pixels(x, y, w, h, tgt_wf, tgt_hf, [0.0, 0.0, 1.0, 1.0])),
+                        bg,
+                    }));
+                }
+                ResolvedLayer::Text { id, .. } => {
+                    if let Some(&idx) = text_index_by_id.get(id.as_str()) {
+                        layer_draws.push(Some(LayerDraw {
+                            kind: PipelineKind::Tex,
+                            vb: self.vertex_buffer(&quad_vertices_pixels(
+                                text_layers[idx].origin_x as f32,
+                                text_layers[idx].origin_y as f32,
+                                text_layers[idx].width as f32,
+                                text_layers[idx].height as f32,
+                                tgt_wf,
+                                tgt_hf,
+                                [0.0, 0.0, 1.0, 1.0],
+                            )),
+                            bg: text_resources[idx].1.clone(),
+                        }));
+                    } else {
+                        layer_draws.push(None);
+                    }
+                }
+            }
+        }
+
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("margins-target-pass"),
@@ -1054,24 +1435,17 @@ impl GpuRenderer {
             if let Some((_buf, bg)) = &dim_binding {
                 Self::draw_quad(&mut pass, &self.solid_pipeline, bg, &target_full_vb);
             }
-            let mut photo_idx = 0usize;
-            for layer in &layout.layers {
-                if let ResolvedLayer::Photo { .. } = layer {
-                    let vb = &photo_vbs[photo_idx];
-                    photo_idx += 1;
-                    let bg = if let Some((_tex, bg)) = &cover_upload {
-                        bg
-                    } else {
-                        &source_bg
-                    };
-                    Self::draw_quad(&mut pass, &self.tex_pipeline, bg, vb);
-                }
-            }
-            for (idx, _t) in text_layers.iter().enumerate() {
-                let bg = &text_resources[idx].1;
-                Self::draw_quad(&mut pass, &self.tex_pipeline, bg, &text_vbs[idx]);
+            for item in layer_draws.iter().flatten() {
+                let pipeline = match item.kind {
+                    PipelineKind::Tex => &self.tex_pipeline,
+                    PipelineKind::Image => &self.image_pipeline,
+                    PipelineKind::PhotoSdf => &self.photo_sdf_pipeline,
+                    PipelineKind::ShapeSdf => &self.shape_sdf_pipeline,
+                };
+                Self::draw_quad(&mut pass, pipeline, &item.bg, &item.vb);
             }
         }
+        drop((text_vbs, keep_textures));
 
         // Readback.
         let unpadded = tgt_w as usize * 4;

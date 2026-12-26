@@ -4,6 +4,7 @@
 pub mod encode;
 pub mod fonts;
 pub mod gpu;
+pub mod logos;
 pub mod renderer;
 pub mod text;
 

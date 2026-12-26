@@ -12,8 +12,12 @@ vi.mock("./bridge", () => ({
 }));
 
 import {
+  CROP_PRESETS,
+  applyCropPreset,
   computeCropWindow,
+  getActivePresetKey,
   handleResizeCropComposition,
+  invertCropRatio,
   normalizeAngle,
   normalizeCropComposition,
   snapAngle,
@@ -73,6 +77,48 @@ describe("D10 cropGeometry pure math", () => {
       [3916.022291, 3398.657899],
       [0, 2530.496659],
     ]);
+    const c2 = computeCropWindow(6000, 4000, 1.5, { angle: 0, cropRatio: 2.35, zoom: 1, centerX: 0.5, centerY: 0.5 });
+    expect(c2.ratio).toBeCloseTo(2.35, 9);
+    expect(getActivePresetKey({ cropRatio: 2.35 }, 6000, 4000)).toBe("2.35:1");
+    expect(getActivePresetKey({ cropRatio: 1 / 2.35 }, 6000, 4000)).toBe("1:2.35");
+    expect(getActivePresetKey({ cropRatio: 1.2345 }, 6000, 4000)).toBe("free");
+
+    const d = computeCropWindow(6000, 4000, 1.5, { angle: 12, cropRatio: 1 / 2.35, zoom: 1, centerX: 0.5, centerY: 0.5 });
+    expect(d.quadSrc.map((p) => [Number(p[0].toFixed(6)), Number(p[1].toFixed(6))])).toEqual([
+      [1829.678188, 331.788285],
+      [3390.619343, 0],
+      [4170.321812, 3668.211715],
+      [2609.380657, 4000],
+    ]);
+  });
+
+  it("keeps CROP_PRESETS as single source with reciprocal pairs and preset semantics", () => {
+    const ratios = Object.fromEntries(CROP_PRESETS.filter((p) => p.kind === "ratio").map((p) => [p.key, p.ratio!]));
+    expect(ratios["4:3"] / ratios["3:4"]).toBeCloseTo(16 / 9, 12);
+    expect(ratios["4:3"]).toBeCloseTo(4 / 3);
+    expect(1 / ratios["3:4"]).toBeCloseTo(ratios["4:3"], 12);
+    expect(1 / ratios["9:16"]).toBeCloseTo(ratios["16:9"], 12);
+    expect(1 / ratios["1:2.35"]).toBeCloseTo(2.35, 12);
+
+    // Invert from default 3:2 photo -> 2:3 -> back to 3:2.
+    const base = { zoom: 2.5, centerX: 0.4, centerY: 0.6, angle: 7, cropRatio: null };
+    const inv1 = invertCropRatio(base, 6000, 4000, 1.5);
+    expect(inv1.cropRatio).toBeCloseTo(2 / 3, 9);
+    const inv2 = invertCropRatio({ ...base, ...inv1 }, 6000, 4000, 1.5);
+    expect(inv2.cropRatio).toBeCloseTo(1.5, 9);
+    expect(invertCropRatio({ ...base, cropRatio: 1 }, 6000, 4000, 1.5)).toEqual({});
+
+    // Apply preset keeps angle/center, resets zoom; free locks current effective ratio.
+    const applied = applyCropPreset(base, "2.35:1", 6000, 4000);
+    expect(applied.cropRatio).toBeCloseTo(2.35);
+    expect(applied.zoom).toBe(1);
+    expect(applied.angle).toBeUndefined();
+    const freeApplied = applyCropPreset({ ...base, cropRatio: 2.35 }, "free", 6000, 4000);
+    expect(freeApplied.cropRatio).toBeCloseTo(2.35);
+    const defApplied = applyCropPreset(base, "default", 6000, 4000);
+    expect(defApplied.cropRatio).toBeNull();
+    expect(defApplied.zoom).toBe(1);
+    expect(getActivePresetKey({ cropRatio: 6000 / 4000 }, 6000, 4000)).toBe("original");
   });
 
   it("keeps 1000 random windows inside source bounds with exact ratio", () => {
@@ -117,7 +163,7 @@ describe("D10 store crop draft workflow", () => {
         schema: "margins.frame/1", id: "white-paper", name: "白纸",
         canvas: { background: "#fff", width: "SW", height: "SH" },
         params: {}, vars: {}, missingPolicy: { preview: "dash", export: "blank", warn: false },
-        layers: [{ id: "p", type: "photo", fit: "natural", frame: { x: 0, y: 0, w: "SW", h: "SH" } }],
+        layers: [{ id: "p", type: "photo", fit: "natural", frame: { x: 0, y: 0, w: "SW", h: "SH" }, cornerRadius: 0 }],
       },
       compositions: { "C:/a.jpg": { ...DEFAULT_COMPOSITION, angle: 2 }, "C:/b.jpg": { ...DEFAULT_COMPOSITION, angle: 30, cropRatio: 4 / 3 } },
       cropDraft: null,

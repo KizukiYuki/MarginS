@@ -1,0 +1,157 @@
+{
+  "schema": "margins.frame/2",
+  "id": "mat-card",
+  "name": "双层卡纸白边",
+  "description": "外暖米白卡纸叠内层浅白卡纸，照片带微圆角与细描边，呈现装裱卡纸质感。",
+  "category": "内置",
+  "version": "1.0.0",
+  "canvas": {
+    "background": "#EAE5DA",
+    "width": "SW + 2 * side",
+    "height": "SH + top + bottom"
+  },
+  "params": {
+    "sideRatio": {
+      "label": "左右留白",
+      "group": "留白",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.055,
+      "min": 0.02,
+      "max": 0.2,
+      "step": 0.001
+    },
+    "topRatio": {
+      "label": "顶部留白",
+      "group": "留白",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.055,
+      "min": 0.02,
+      "max": 0.2,
+      "step": 0.001
+    },
+    "bottomRatio": {
+      "label": "底部署名区",
+      "group": "留白",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.125,
+      "min": 0.06,
+      "max": 0.3,
+      "step": 0.001
+    },
+    "matRatio": {
+      "label": "内卡纸边宽",
+      "group": "卡纸",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.016,
+      "min": 0.004,
+      "max": 0.035,
+      "step": 0.0005
+    },
+    "cornerRatio": {
+      "label": "照片圆角",
+      "group": "卡纸",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.004,
+      "min": 0.0,
+      "max": 0.03,
+      "step": 0.0005
+    },
+    "captionScale": {
+      "label": "文字大小",
+      "group": "文字",
+      "type": "ratio",
+      "of": "shortEdge",
+      "default": 0.024,
+      "min": 0.01,
+      "max": 0.06,
+      "step": 0.0005
+    }
+  },
+  "vars": {
+    "shortEdge": "min(SW, SH)",
+    "side": "round(shortEdge * sideRatio)",
+    "top": "round(shortEdge * topRatio)",
+    "bottom": "round(shortEdge * bottomRatio)",
+    "mat": "round(shortEdge * matRatio)",
+    "matX": "side - mat",
+    "matY": "top - mat",
+    "matW": "SW + 2 * mat",
+    "matH": "SH + 2 * mat",
+    "cornerPx": "round(shortEdge * cornerRatio)"
+  },
+  "missingPolicy": {
+    "preview": "dash",
+    "export": "blank",
+    "warn": true
+  },
+  "layers": [
+    {
+      "id": "mat-board",
+      "type": "shape",
+      "kind": "rect",
+      "frame": {
+        "x": "matX",
+        "y": "matY",
+        "w": "matW",
+        "h": "matH"
+      },
+      "color": "#FAF9F6",
+      "opacity": 1,
+      "cornerRadius": "cornerPx + 3"
+    },
+    {
+      "id": "photo",
+      "type": "photo",
+      "frame": {
+        "x": "side",
+        "y": "top",
+        "w": "SW",
+        "h": "SH"
+      },
+      "fit": "natural",
+      "cornerRadius": "cornerPx",
+      "strokeWidth": 2,
+      "strokeColor": "#D6D3D1"
+    },
+    {
+      "id": "caption",
+      "type": "text",
+      "text": "{camera}    ×    {author}",
+      "font": {
+        "postscript": "InkFree",
+        "family": "Ink Free",
+        "style": "Regular",
+        "fallback": [
+          "Segoe Print",
+          "Comic Sans MS",
+          "Microsoft YaHei"
+        ]
+      },
+      "size": "shortEdge * captionScale",
+      "color": "#44403C",
+      "opacity": 1,
+      "align": "center",
+      "valign": "middle",
+      "box": {
+        "x": 0,
+        "y": "SH + top + mat",
+        "w": "W",
+        "h": "bottom - mat"
+      },
+      "offset": {
+        "x": 0,
+        "y": 0
+      },
+      "autoFit": {
+        "enabled": true,
+        "minScale": 0.55,
+        "maxLines": 1
+      }
+    }
+  ]
+}

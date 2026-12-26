@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["MarginS"]
@@ -39,6 +39,7 @@ parley = "0.14"
 fontique = "0.14"
 swash = "0.2"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+ts-rs = { version = "12.0.1", features = ["indexmap-impl", "serde-json-impl"] }
 
 [profile.dev]
 opt-level = 1

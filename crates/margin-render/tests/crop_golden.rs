@@ -39,6 +39,9 @@ fn req(template_id: &str, sw: u32, sh: u32, comp: Composition) -> SceneRequest {
         composition: comp,
         preview: false,
         max_dimension: None,
+        text_layers: Default::default(),
+        brand_logo: None,
+        custom_logo: None,
     }
 }
 
@@ -92,6 +95,7 @@ fn preview_uv_and_export_bitmap_share_direction_and_no_black_corners() {
             target_height: layout.canvas.height,
             cover_bitmap: Some(SourceBitmap { pixels: &crop_px, width: dst_w, height: dst_h }),
             preview: false,
+            image_bitmaps: None,
         }).unwrap();
 
         let preview_out = renderer.render(RenderInput {
@@ -102,6 +106,7 @@ fn preview_uv_and_export_bitmap_share_direction_and_no_black_corners() {
             target_height: layout.canvas.height,
             cover_bitmap: None,
             preview: true,
+            image_bitmaps: None,
         }).unwrap();
 
         let scale_x = layout.canvas.width as f64 / layout.natural_canvas.width as f64;

@@ -1,5 +1,6 @@
 import { ClipboardPaste, FolderOpen, ImagePlus, ShieldCheck, UploadCloud } from "lucide-react";
 import { pickFolder, pickPhotos } from "../lib/dialogs";
+import { useShortcutLabel } from "../lib/useShortcutLabel";
 import { useAppStore } from "../store/useAppStore";
 import type { TemplateEntry } from "../types";
 
@@ -52,6 +53,7 @@ export default function EmptyState() {
   const importPaths = useAppStore((s) => s.importPaths);
   const importing = useAppStore((s) => s.importing);
   const pasteFromClipboard = useAppStore((s) => s.pasteFromClipboard);
+  const pasteShortcut = useShortcutLabel("clipboard.pasteImage");
 
   const choosePhotos = async () => {
     const paths = await pickPhotos();
@@ -100,6 +102,7 @@ export default function EmptyState() {
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
+              data-tour="empty-import"
               className="btn-primary px-6"
               disabled={importing}
               onClick={(e) => {
@@ -129,7 +132,7 @@ export default function EmptyState() {
                 void pasteFromClipboard();
               }}
             >
-              <ClipboardPaste size={15} /> 粘贴截图（Ctrl+V）
+              <ClipboardPaste size={15} /> 粘贴截图（{pasteShortcut}）
             </button>
           </div>
           <div className="mt-6 flex items-center gap-2 text-ui-caption text-content-muted">
@@ -143,7 +146,7 @@ export default function EmptyState() {
             <span className="section-label">Built-in collection</span>
           </div>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-            {templates.slice(0, 3).map((entry, index) => (
+            {templates.slice(0, 6).map((entry, index) => (
               <TemplateCard key={entry.template.id} entry={entry} index={index} />
             ))}
           </div>

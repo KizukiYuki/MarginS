@@ -27,6 +27,7 @@ export default function RightPanel() {
               <Tabs.Trigger
                 key={tab.value}
                 value={tab.value}
+                {...(tab.value === "text" ? { "data-tour": "text-panel" } : {})}
                 className="-mb-px flex items-center justify-center gap-2 border-b-2 border-transparent py-4 text-ui-small font-normal text-content-muted outline-none transition-colors hover:text-content-strong data-[state=active]:border-accent data-[state=active]:font-semibold data-[state=active]:text-content-strong"
               >
                 {tab.icon}

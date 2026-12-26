@@ -26,6 +26,7 @@ import {
   buildSessionPayload,
   normalizeSession,
   normalizeSettings,
+  SETTINGS_VERSION,
   useAppStore,
 } from "../store/useAppStore";
 
@@ -60,7 +61,7 @@ describe("settings v3 migration", () => {
       cameraAliases: { sony: "Sony a7RIII" },
     });
     expect(migrated).toMatchObject({
-      version: 3,
+      version: SETTINGS_VERSION,
       exportSizeMode: "original",
       jpegQuality: 95,
       namingMode: "template",
@@ -111,6 +112,42 @@ describe("settings v3 migration", () => {
     expect(fixed.reduceMotion).toBe(true);
   });
 
+  it("migrates onboarding and shortcut overrides across v1-v4 boundaries", () => {
+    const fresh = normalizeSettings(null);
+    expect(fresh.onboardingVersion).toBe(0);
+    expect(fresh.onboardingDismissed).toBe(false);
+    expect(fresh.shortcuts).toEqual({});
+
+    const legacy = normalizeSettings({ version: 3, shortcuts: { "crop.toggle": "Q" } });
+    expect(legacy.version).toBe(SETTINGS_VERSION);
+    expect(legacy.onboardingVersion).toBe(1);
+    expect(legacy.onboardingDismissed).toBe(false);
+    expect(legacy.shortcuts).toEqual({ "crop.toggle": "Q" });
+
+    const v4 = normalizeSettings({
+      version: 4,
+      onboardingVersion: 0,
+      onboardingDismissed: true,
+      shortcuts: {
+        "crop.toggle": "Ctrl+R",
+        "file.importPhotos": "Ctrl+O",
+        "file.importFolder": "Ctrl+O",
+        "crop.confirm": "Q",
+        unknownAction: "A",
+        "edit.undo": null,
+      },
+    });
+    expect(v4.onboardingVersion).toBe(0);
+    expect(v4.onboardingDismissed).toBe(true);
+    expect(v4.shortcuts["crop.toggle"]).toBeUndefined();
+    expect(v4.shortcuts["file.importPhotos"]).toBe("Ctrl+O");
+    expect(v4.shortcuts["file.importFolder"]).toBeUndefined();
+    expect(v4.shortcuts["crop.confirm"]).toBeUndefined();
+    expect(v4.shortcuts.unknownAction).toBeUndefined();
+    expect("edit.undo" in v4.shortcuts).toBe(true);
+    expect(v4.shortcuts["edit.undo"]).toBeNull();
+  });
+
   it("normalizes session data as v2", () => {
     const session = normalizeSession({
       version: 1,
@@ -122,7 +159,7 @@ describe("settings v3 migration", () => {
       author: "K",
       compositions: { "C:/a.jpg": { zoom: 1, centerX: 0.5, centerY: 0.5 } },
     });
-    expect(session?.version).toBe(2);
+    expect(session?.version).toBe(3);
     expect(session?.photoPaths).toEqual(["C:/a.jpg"]);
     expect(session?.templateId).toBe("blur-frame");
   });
@@ -173,7 +210,7 @@ describe("session payload and closing photos", () => {
       },
     });
     const payload = buildSessionPayload(useAppStore.getState());
-    expect(payload.version).toBe(2);
+    expect(payload.version).toBe(3);
     expect(payload.photoPaths).toEqual([]);
     expect(payload.activePath).toBeNull();
     expect(payload.compositions).toEqual({});

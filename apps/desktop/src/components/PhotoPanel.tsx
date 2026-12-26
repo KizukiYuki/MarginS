@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Aperture,
+  ArrowLeftRight,
   CalendarDays,
   Camera,
   CopyCheck,
@@ -14,7 +15,9 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { cameraKey, clampComposition, DEFAULT_COMPOSITION, useAppStore } from "../store/useAppStore";
-import { isDefaultCropComposition } from "../lib/cropGeometry";
+import { selectPhotoByPath } from "../store/selectors";
+import { CROP_PRESETS, applyCropPreset, getActivePresetKey, invertCropRatio, isDefaultCropComposition } from "../lib/cropGeometry";
+import { useShortcutLabel } from "../lib/useShortcutLabel";
 import { formatBytes } from "../lib/templates";
 import type { PhotoMetadata, PhotoResolved } from "../types";
 import { Slider, Tooltip } from "./ui";
@@ -60,7 +63,7 @@ function exifRows(meta: PhotoMetadata) {
 }
 
 export default function PhotoPanel() {
-  const photo = useAppStore((s) => s.photos.find((p) => p.path === s.activePath) ?? null);
+  const photo = useAppStore(selectPhotoByPath);
   const photosCount = useAppStore((s) => s.photos.length);
   const template = useAppStore((s) => s.template);
   const rawComposition = useAppStore((s) => (s.activePath ? s.compositions[s.activePath] : undefined));
@@ -83,6 +86,12 @@ export default function PhotoPanel() {
   const updateLensAlias = useAppStore((s) => s.updateLensAlias);
   const clearLensAlias = useAppStore((s) => s.clearLensAlias);
   const closeActivePhoto = useAppStore((s) => s.closeActivePhoto);
+  const cropShortcutLabel = useShortcutLabel("crop.toggle");
+  const applyCompositionBatch = useAppStore((s) => s.applyCompositionBatch);
+  const resetCompositionBatch = useAppStore((s) => s.resetCompositionBatch);
+  const selectedPaths = useAppStore((s) => s.selectedPaths);
+  const photoOverrides = useAppStore((s) => s.photoOverrides);
+  const setPhotoCameraAliasOverride = useAppStore((s) => s.setPhotoCameraAliasOverride);
 
   if (!photo || !template) {
     return <div className="p-4 text-ui-small text-content-muted">未选择照片</div>;
@@ -99,6 +108,44 @@ export default function PhotoPanel() {
   const lensAlias = lensAliases[lensKey] ?? "";
   const exif = exifRows(photo.metadata);
   const compIsDefault = isDefaultCropComposition(composition);
+  const activePresetKey = getActivePresetKey(composition, photo.width, photo.height);
+  const defaultRatio = photoLayer?.fit === "cover" && photoLayer.frame.h > 0 ? photoLayer.frame.w / photoLayer.frame.h : photo.width / photo.height;
+
+  const commitPresetPatch = (patch: Partial<typeof composition>) => {
+    setCompositionLive(clampComposition({ ...composition, ...patch }));
+    commitInteraction();
+  };
+
+  const quickPresetGrid = (
+    <div className="flex flex-wrap items-center gap-1" data-tour="photo-panel-presets">
+      {CROP_PRESETS.filter((p) => p.quick).map((p) => {
+        const selected = activePresetKey === p.key;
+        return (
+          <button
+            key={p.key}
+            type="button"
+            className={`border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+              selected ? "border-accent bg-accent text-on-accent" : "border-line text-content-secondary hover:bg-surface-panel"
+            }`}
+            onClick={() => commitPresetPatch(applyCropPreset(composition, p.key, photo.width, photo.height))}
+          >
+            {p.label}
+          </button>
+        );
+      })}
+      <Tooltip content="横竖互换当前比例（仅当前照片，可撤销）">
+        <button
+          type="button"
+          className="inline-flex items-center border border-line px-1.5 py-0.5 text-content-secondary hover:bg-surface-panel disabled:opacity-40"
+          onClick={() => commitPresetPatch(invertCropRatio(composition, photo.width, photo.height, defaultRatio))}
+          disabled={Math.abs((composition.cropRatio ?? defaultRatio) - 1) < 1e-4 || activePresetKey === "1:1"}
+          aria-label="快捷横竖互换比例"
+        >
+          <ArrowLeftRight size={11} />
+        </button>
+      </Tooltip>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -135,6 +182,15 @@ export default function PhotoPanel() {
             <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {scaledWarning.message}
           </div>
         ) : null}
+        {photo.warnings.length > 0 || photo.sourceBitDepth === 16 ? (
+          <div className="mt-2.5 space-y-1.5" data-testid="photo-source-warnings">
+            {(photo.warnings.length > 0 ? photo.warnings : ["16-bit 源图当前按 8-bit 处理（导出可能有细微色带）"]).map((w) => (
+              <div key={w} className="flex items-start gap-1.5 border border-warning-border bg-warning-soft px-2.5 py-2 text-ui-caption leading-relaxed text-warning">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {w}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {/* Crop & straighten entry (works for natural and cover templates) */}
@@ -157,8 +213,9 @@ export default function PhotoPanel() {
           className={cropActiveForPhoto ? "btn-primary w-full" : "btn-secondary w-full"}
           onClick={() => (cropActiveForPhoto ? commitCropDraft() : enterCrop(photo.path))}
         >
-          {cropActiveForPhoto ? "完成当前裁切（Enter）" : "进入画布裁切与旋转（R）"}
+          {cropActiveForPhoto ? "完成当前裁切（Enter）" : `进入画布裁切与旋转（${cropShortcutLabel}）`}
         </button>
+        {quickPresetGrid}
       </div>
 
       {/* Composition */}
@@ -192,6 +249,14 @@ export default function PhotoPanel() {
               ariaLabel="照片缩放"
             />
           </div>
+          {selectedPaths.length > 1 ? (
+            <div className="flex items-center gap-1.5">
+              <button type="button" className="btn-secondary flex-1 text-ui-caption" onClick={() => applyCompositionBatch("selected")}>
+                取景应用到选中（{selectedPaths.length}）
+              </button>
+              <button type="button" className="btn-ghost text-ui-caption" onClick={() => resetCompositionBatch("selected")}>重置选中</button>
+            </div>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -236,6 +301,13 @@ export default function PhotoPanel() {
           <div className="mt-2.5 flex items-center justify-between border border-line bg-surface-panel px-3 py-2 text-ui-caption text-content-muted">
             <span>当前取景缩放</span>
             <span className="font-mono text-content-secondary">{Math.round(composition.zoom * 100)}%</span>
+          </div>
+          <div className="mt-2.5">{quickPresetGrid}</div>
+          <div className="mt-3 flex items-center gap-1.5 border-t border-line pt-2.5">
+            <button type="button" className="btn-secondary flex-1 px-2 py-1 text-ui-caption" onClick={() => applyCompositionBatch("all")} title="仅复制缩放与取景位置到全部（不复制角度与比例）">
+              取景应用到全部
+            </button>
+            <button type="button" className="btn-ghost px-2 py-1 text-ui-caption" onClick={() => resetCompositionBatch("all")}>全部重置</button>
           </div>
         </div>
       )}
@@ -284,6 +356,23 @@ export default function PhotoPanel() {
             这张照片没有 EXIF 相机信息：预览中相机、镜头、曝光等变量显示 “—”，导出时会按模板策略留空。你可以手动填写上面的相机显示名。
           </div>
         ) : null}
+        <div className="border-t border-line pt-2.5">
+          <div className="mb-1 text-ui-caption text-content-muted">仅当前这张照片的相机显示名（留空跟随全局）</div>
+          <input
+            key={`pov-${photo.path}`}
+            type="text"
+            className="field"
+            defaultValue={photoOverrides[photo.path]?.cameraAlias ?? ""}
+            onBlur={(e) => {
+              if (e.target.value.trim() !== (photoOverrides[photo.path]?.cameraAlias ?? "")) {
+                setPhotoCameraAliasOverride(photo.path, e.target.value);
+              }
+            }}
+            placeholder="留空使用全局相机名"
+            aria-label="单张相机显示名覆盖"
+            maxLength={60}
+          />
+        </div>
       </div>
 
       {photo.metadata.lens ? (

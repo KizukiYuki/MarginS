@@ -252,6 +252,7 @@ pub fn worker_loop(
     latest: Arc<AtomicU64>,
     cache: Arc<Mutex<PhotoCache>>,
     prefetch_tx: std::sync::mpsc::SyncSender<(u64, Vec<String>)>,
+    image_ctx: crate::image_assets::ImageAssetContext,
 ) {
     let (catalog, mut font_generation) = fonts.get_or_init_with_gen();
     let mut renderer = match SceneRenderer::new((*catalog).clone()) {
@@ -277,6 +278,7 @@ pub fn worker_loop(
     tracing::info!("preview worker ready");
 
     let mut template_cache: Vec<(String, margin_domain::Template)> = Vec::new();
+    let mut pkg_bitmap_cache: std::collections::HashMap<String, std::collections::HashMap<String, crate::image_assets::SharedBitmap>> = std::collections::HashMap::new();
     while let Ok(job) = rx.recv() {
         if job.revision < latest.load(Ordering::SeqCst) {
             let _ = job.respond.send(Ok(Vec::new()));
@@ -310,7 +312,18 @@ pub fn worker_loop(
             let _ = job.respond.send(Err("预览模板缓存未命中".into()));
             continue;
         }
-        let result = render_one(&mut renderer, &cache, &req_for_job);
+        let pkg_key = image_ctx.package_cache_key(&req_for_job.scene.template);
+        let pkg_bitmaps = if let Some(found) = pkg_bitmap_cache.get(&pkg_key) {
+            found.clone()
+        } else {
+            let loaded = image_ctx.load_package_bitmaps(&req_for_job.scene.template);
+            if pkg_bitmap_cache.len() >= 16 {
+                pkg_bitmap_cache.clear();
+            }
+            pkg_bitmap_cache.insert(pkg_key, loaded.clone());
+            loaded
+        };
+        let result = render_one(&mut renderer, &cache, &req_for_job, &image_ctx, &pkg_bitmaps);
         let _ = job.respond.send(result);
         if !job.request.neighbor_paths.is_empty() {
             let _ = prefetch_tx.try_send((job.revision, job.request.neighbor_paths.clone()));
@@ -323,6 +336,8 @@ fn render_one(
     renderer: &mut SceneRenderer,
     cache: &Arc<Mutex<PhotoCache>>,
     req: &PreviewRequest,
+    image_ctx: &crate::image_assets::ImageAssetContext,
+    pkg_bitmaps: &std::collections::HashMap<String, crate::image_assets::SharedBitmap>,
 ) -> Result<Vec<u8>, String> {
     let total_start = std::time::Instant::now();
     let photo = load_shared(cache, &req.photo_path)?;
@@ -346,6 +361,7 @@ fn render_one(
         width: photo.proxy_w,
         height: photo.proxy_h,
     };
+    let image_map = image_ctx.compose_map(pkg_bitmaps);
     let out = renderer
         .render(RenderInput {
             layout: &layout,
@@ -358,6 +374,7 @@ fn render_one(
             target_height: th,
             cover_bitmap: None,
             preview: true,
+            image_bitmaps: Some(&image_map),
         })
         .map_err(|e| format!("预览渲染失败：{e}"))?;
     let enc_start = std::time::Instant::now();
@@ -437,6 +454,9 @@ mod tests {
             template: tpl.clone(), params: Default::default(), text: Default::default(), author: String::new(),
             metadata: Default::default(), source: margin_domain::SourceSize { width: 4000, height: 3000 },
             composition: Default::default(), preview: true, max_dimension: None,
+            text_layers: Default::default(),
+            brand_logo: None,
+            custom_logo: None,
         };
         let mut val = serde_json::to_value(&scene).unwrap();
         val.as_object_mut().unwrap().remove("template");
@@ -452,5 +472,61 @@ mod tests {
         assert!(inline.has_inline_template);
         assert_eq!(inline.scene.template.id, "cinema-black");
         assert!(inline.neighbor_paths.is_empty());
+    }
+
+    #[test]
+    fn neighbor_cache_hit_latency_and_512mb_byte_budget() {
+        let dir = std::env::temp_dir().join(format!("margins-pcache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for i in 0..3u32 {
+            let mut rgb = vec![0u8; 4000 * 3000 * 3];
+            for px in rgb.chunks_exact_mut(3) {
+                px[0] = (i * 60) as u8;
+                px[1] = 120;
+                px[2] = 180;
+            }
+            let jpg = margin_media::encode_jpeg_rgb(&rgb, 4000, 3000, 85).unwrap();
+            let p = dir.join(format!("n{i}.jpg"));
+            std::fs::write(&p, &jpg).unwrap();
+            paths.push(p.to_string_lossy().to_string());
+        }
+        let cache = new_shared_cache();
+        for p in &paths {
+            let warm = load_shared(&cache, p).expect("warm cache");
+            assert!(warm.proxy_w <= 2048);
+        }
+        // Simulate A -> B -> C neighbor switches (warm cache hits).
+        let mut max_hit_ms = 0.0f64;
+        for round in 0..30 {
+            for p in [&paths[0], &paths[1], &paths[2], &paths[1]] {
+                let t = std::time::Instant::now();
+                let hit = load_shared(&cache, p).expect("cache hit");
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                max_hit_ms = max_hit_ms.max(ms);
+                assert!(round >= 0);
+                assert!(hit.proxy.len() == hit.proxy_w as usize * hit.proxy_h as usize * 4);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("NEIGHBOR_CACHE_HIT_MAX_MS={max_hit_ms:.3}");
+        assert!(max_hit_ms < 20.0, "cache hit decode should never run; hit took {max_hit_ms:.2} ms");
+
+        // 512 MB byte-budget LRU: inserting 400 x 2 MB proxies must stay within budget.
+        let mut c = cache.lock().unwrap();
+        for idx in 0..400usize {
+            let key = format!("mem-{idx}");
+            let info = margin_media::PhotoInfo {
+                path: key.clone(), file_name: key.clone(), width: 2048, height: 512,
+                metadata: Default::default(), format: margin_media::ImageFormat::Jpeg,
+                file_size: 1, modified_ms: 1, icc_converted: false, has_alpha: false, warnings: vec![],
+                thumbnail_path: None, source_bit_depth: Some(8),
+            };
+            c.insert(&key, std::sync::Arc::new(CachedPhoto {
+                info, proxy: std::sync::Arc::new(vec![0u8; 2 * 1024 * 1024]), proxy_w: 2048, proxy_h: 512, last_used: idx as u64,
+            }));
+            assert!(c.total_bytes() <= PROXY_CACHE_BUDGET_BYTES, "cache exceeded 512 MB budget at insert {idx}");
+        }
+        assert!(c.entries.len() < 300, "LRU must evict old entries to honor byte budget");
     }
 }

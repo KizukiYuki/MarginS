@@ -22,5 +22,24 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary"],
+      include: [
+        "src/lib/previewScheduler.ts",
+        "src/lib/persistence.ts",
+        "src/lib/closeGuard.ts",
+        "src/lib/workflow.ts",
+        "src/lib/sceneOverrides.ts",
+        "src/lib/cropGeometry.ts",
+        "src/lib/shortcuts.ts",
+        "src/lib/coachMarks.ts",
+        "src/store/historyCore.ts",
+      ],
+      thresholds: {
+        lines: 80,
+        statements: 80,
+      },
+    },
   },
 });

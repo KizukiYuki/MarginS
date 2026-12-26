@@ -1,10 +1,12 @@
 //! Declarative `.msframe` template data model.
 
+use ts_rs::TS;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const SCHEMA_V1: &str = "margins.frame/1";
+pub const SCHEMA_V2: &str = "margins.frame/2";
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum TemplateError {
@@ -21,9 +23,10 @@ pub enum TemplateError {
 }
 
 /// A literal number or a template expression string.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum ExprValue {
+    Bool(bool),
     Number(f64),
     Text(String),
 }
@@ -31,6 +34,7 @@ pub enum ExprValue {
 impl ExprValue {
     pub fn source(&self) -> String {
         match self {
+            ExprValue::Bool(b) => b.to_string(),
             ExprValue::Number(n) => {
                 if n.fract() == 0.0 {
                     format!("{n:.1}")
@@ -86,8 +90,9 @@ pub fn default_opacity() -> f64 {
     1.0
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct Template {
     pub schema: String,
     pub id: String,
@@ -108,7 +113,7 @@ pub struct Template {
     pub layers: Vec<LayerSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSpec {
     pub background: String,
@@ -116,8 +121,9 @@ pub struct CanvasSpec {
     pub height: ExprValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ParamSpec {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,7 +148,7 @@ fn default_param_type() -> String {
     "number".into()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MissingPolicy {
     #[serde(default = "default_expand")]
@@ -163,7 +169,7 @@ impl Default for MissingPolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RectExpr {
     pub x: ExprValue,
@@ -172,7 +178,7 @@ pub struct RectExpr {
     pub h: ExprValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OffsetExpr {
     #[serde(default = "zero_expr")]
@@ -194,7 +200,7 @@ impl Default for OffsetExpr {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FontSpec {
     #[serde(default)]
@@ -206,7 +212,7 @@ pub struct FontSpec {
     pub fallback: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoFitSpec {
     #[serde(default = "default_true")]
@@ -234,18 +240,26 @@ impl Default for AutoFitSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct PhotoLayer {
     pub id: String,
     pub frame: RectExpr,
     /// `natural` keeps the photo at 1:1 source pixels; `cover` fills the slot
     /// with user-adjustable composition.
     pub fit: String,
+    #[serde(default = "zero_expr")]
+    pub corner_radius: ExprValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<ExprValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_color: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct BackdropLayer {
     pub id: String,
     #[serde(default = "default_source")]
@@ -259,8 +273,9 @@ pub struct BackdropLayer {
     pub dim_color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct TextLayer {
     pub id: String,
     pub text: String,
@@ -283,12 +298,79 @@ pub struct TextLayer {
     pub letter_spacing: Option<ExprValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+fn default_image_fit() -> String {
+    "contain".into()
+}
+
+fn default_one_expr() -> ExprValue {
+    ExprValue::Number(1.0)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct ImageLayer {
+    pub id: String,
+    /// `assets/...` inside the `.msframe` package, or `builtin-logo:<key>`.
+    pub source: String,
+    pub frame: RectExpr,
+    #[serde(default = "default_image_fit")]
+    pub fit: String,
+    #[serde(default = "default_opacity")]
+    pub opacity: f64,
+    #[serde(default = "default_one_expr")]
+    pub visible: ExprValue,
+    /// Optional hex tint `#RRGGBB` or `"auto"` (contrast with canvas background).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+    #[serde(default = "zero_expr")]
+    pub corner_radius: ExprValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapeLayer {
+    pub id: String,
+    pub kind: String,
+    pub frame: RectExpr,
+    pub color: String,
+    #[serde(default = "default_opacity")]
+    pub opacity: f64,
+    #[serde(default = "zero_expr")]
+    pub corner_radius: ExprValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LayerSpec {
     Photo(PhotoLayer),
     BlurredBackdrop(BackdropLayer),
     Text(TextLayer),
+    Image(ImageLayer),
+    Shape(ShapeLayer),
+}
+
+/// Validate an `image` layer `source` string for local-only, safe references.
+pub fn validate_image_source(source: &str) -> Result<(), TemplateError> {
+    if let Some(brand_key) = source.strip_prefix("builtin-logo:") {
+        if brand_key.is_empty() || !brand_key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(TemplateError::Invalid(format!("内置 Logo 标识 `{source}` 不合法")));
+        }
+        return Ok(());
+    }
+    if !source.starts_with("assets/") {
+        return Err(TemplateError::Invalid(format!(
+            "贴图来源 `{source}` 必须是模板包内 assets/ 路径或内置 Logo 标识（禁止磁盘路径或 URL）"
+        )));
+    }
+    if source.contains('\\') || source.contains("..") || source.contains(':') || source.starts_with('/') || source.len() > 120 {
+        return Err(TemplateError::Invalid(format!("贴图路径 `{source}` 不合法")));
+    }
+    let lower = source.to_ascii_lowercase();
+    if !(lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) {
+        return Err(TemplateError::Invalid(format!("贴图 `{source}` 仅支持 PNG/JPEG 文件")));
+    }
+    Ok(())
 }
 
 impl Template {
@@ -302,7 +384,7 @@ impl Template {
         if let Some(layers) = value.get("layers").and_then(|v| v.as_array()) {
             for layer in layers {
                 if let Some(kind) = layer.get("type").and_then(|v| v.as_str()) {
-                    if !matches!(kind, "photo" | "blurred-backdrop" | "text") {
+                    if !matches!(kind, "photo" | "blurred-backdrop" | "text" | "image" | "shape") {
                         return Err(TemplateError::UnsupportedLayer(kind.to_string()));
                     }
                 } else {
@@ -317,8 +399,15 @@ impl Template {
     }
 
     pub fn validate(&self) -> Result<(), TemplateError> {
-        if self.schema != SCHEMA_V1 {
+        if self.schema != SCHEMA_V1 && self.schema != SCHEMA_V2 {
             return Err(TemplateError::UnsupportedSchema(self.schema.clone()));
+        }
+        if self.schema != SCHEMA_V2
+            && self.layers.iter().any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
+        {
+            return Err(TemplateError::Invalid(
+                "包含 image 或 shape 图层时模板 schema 必须为 margins.frame/2".into(),
+            ));
         }
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
             return Err(TemplateError::Invalid("模板 id 与名称不能为空".into()));
@@ -414,7 +503,56 @@ impl Template {
                             p.id
                         )));
                     }
+                    validate_expr(&p.corner_radius)?;
+                    if let Some(sw) = &p.stroke_width {
+                        validate_expr(sw)?;
+                    }
+                    if let Some(sc) = &p.stroke_color {
+                        parse_color(sc)?;
+                    }
                     &p.id
+                }
+                LayerSpec::Image(im) => {
+                    validate_image_source(&im.source)?;
+                    validate_rect(&im.frame)?;
+                    validate_expr(&im.corner_radius)?;
+                    if !matches!(im.fit.as_str(), "contain" | "cover") {
+                        return Err(TemplateError::Invalid(format!(
+                            "贴图层 `{}` 的 fit 必须是 contain 或 cover",
+                            im.id
+                        )));
+                    }
+                    if !(0.0..=1.0).contains(&im.opacity) {
+                        return Err(TemplateError::Invalid(format!(
+                            "贴图层 `{}` 的 opacity 必须在 0–1 之间",
+                            im.id
+                        )));
+                    }
+                    if let Some(t) = &im.tint {
+                        if t != "auto" {
+                            parse_color(t)?;
+                        }
+                    }
+                    validate_expr(&im.visible)?;
+                    &im.id
+                }
+                LayerSpec::Shape(s) => {
+                    if !matches!(s.kind.as_str(), "rect" | "line") {
+                        return Err(TemplateError::Invalid(format!(
+                            "形状层 `{}` 的 kind 必须是 rect 或 line",
+                            s.id
+                        )));
+                    }
+                    validate_rect(&s.frame)?;
+                    validate_expr(&s.corner_radius)?;
+                    parse_color(&s.color)?;
+                    if !(0.0..=1.0).contains(&s.opacity) {
+                        return Err(TemplateError::Invalid(format!(
+                            "形状层 `{}` 的 opacity 必须在 0–1 之间",
+                            s.id
+                        )));
+                    }
+                    &s.id
                 }
                 LayerSpec::BlurredBackdrop(b) => {
                     backdrops += 1;
@@ -486,6 +624,11 @@ impl Template {
     }
 
     /// Return a clone with the given parameter defaults replaced.
+    /// True when the template declares v2-only layer types (`image` / `shape`).
+    pub fn uses_v2_layers(&self) -> bool {
+        self.layers.iter().any(|l| matches!(l, LayerSpec::Image(_) | LayerSpec::Shape(_)))
+    }
+
     pub fn with_param_defaults(&self, overrides: &IndexMap<String, f64>) -> Self {
         let mut next = self.clone();
         for (k, v) in overrides {

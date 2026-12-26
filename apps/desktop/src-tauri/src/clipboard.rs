@@ -69,6 +69,8 @@ pub fn copy_photo_to_clipboard_sync(
     let catalog = state.catalog();
     let mut renderer = SceneRenderer::new((*catalog).clone())
         .map_err(|e| format!("剪贴板渲染器初始化失败：{e}"))?;
+    let pkg_map = state.image_assets.load_package_bitmaps(&scene.template);
+    let image_map = state.image_assets.compose_map(&pkg_map);
     let out = renderer
         .render(RenderInput {
             layout: &layout,
@@ -85,6 +87,7 @@ pub fn copy_photo_to_clipboard_sync(
             target_height: layout.canvas.height,
             cover_bitmap,
             preview: false,
+            image_bitmaps: Some(&image_map),
         })
         .map_err(|e| format!("剪贴板渲染失败：{e}"))?;
 
@@ -149,5 +152,29 @@ pub fn read_clipboard_image_sync(state: &AppState) -> Result<margin_media::Photo
             .map(|s| s.reason)
             .unwrap_or_else(|| "未知原因".into());
         Err(format!("无法导入剪贴板图片：{reason}"))
+    }
+}
+
+
+#[cfg(test)]
+mod real_clipboard_tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn os_clipboard_write_and_read_image_roundtrip() {
+        let mut cb = Clipboard::new().expect("open OS clipboard");
+        let pixels = vec![
+            255, 10, 20, 255,   0, 200, 30, 255,
+            40, 50, 220, 255,   250, 250, 60, 255,
+        ];
+        cb.set_image(ImageData { width: 2, height: 2, bytes: Cow::Borrowed(&pixels) }).expect("set image");
+        // Give clipboard owner a moment on Windows message loop.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let mut cb2 = Clipboard::new().expect("open second clipboard handle");
+        let read = cb2.get_image().expect("read back image");
+        assert_eq!((read.width, read.height), (2, 2));
+        assert_eq!(read.bytes.len(), 16);
+        assert!((read.bytes[0] as i32 - 255).abs() < 4 && (read.bytes[5] as i32 - 200).abs() < 4, "unexpected readback RGBA {:?}", &read.bytes[..8]);
     }
 }

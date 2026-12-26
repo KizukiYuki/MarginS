@@ -2,122 +2,9 @@
 // crates/margin-domain, crates/margin-media, crates/margin-render and
 // apps/desktop/src-tauri.
 
-export type ExprValue = string | number;
-
-export interface FontSpec {
-  postscript: string;
-  family: string;
-  style: string;
-  fallback: string[];
-}
-
-export type FontRequest = FontSpec;
-
-export interface AutoFitSpec {
-  enabled: boolean;
-  minScale: number;
-  maxLines: number;
-}
-
-export interface RectExpr {
-  x: ExprValue;
-  y: ExprValue;
-  w: ExprValue;
-  h: ExprValue;
-}
-
-export interface OffsetExpr {
-  x: ExprValue;
-  y: ExprValue;
-}
-
-export interface PhotoLayerSpec {
-  id: string;
-  type: "photo";
-  frame: RectExpr;
-  fit: "natural" | "cover";
-}
-
-export interface BackdropLayerSpec {
-  id: string;
-  type: "blurred-backdrop";
-  source: string;
-  blurRadius: ExprValue;
-  overscan: number;
-  dim?: ExprValue;
-  dimColor: string;
-}
-
-export interface TextLayerSpec {
-  id: string;
-  type: "text";
-  text: string;
-  font: FontSpec;
-  size: ExprValue;
-  color: string;
-  opacity: number;
-  align: "left" | "center" | "right";
-  valign: "top" | "middle" | "bottom";
-  box: RectExpr;
-  offset: OffsetExpr;
-  autoFit: AutoFitSpec;
-  letterSpacing?: ExprValue;
-}
-
-export type LayerSpec = PhotoLayerSpec | BackdropLayerSpec | TextLayerSpec;
-
-export interface ParamSpec {
-  label: string;
-  group?: string;
-  type: "ratio" | "number";
-  of?: string;
-  default: number;
-  min: number;
-  max: number;
-  step: number;
-  unit?: string;
-  description?: string;
-  advanced: boolean;
-}
-
-export interface MissingPolicy {
-  preview: string;
-  export: string;
-  warn: boolean;
-}
-
-export interface Template {
-  schema: string;
-  id: string;
-  name: string;
-  description?: string;
-  category?: string;
-  version?: string;
-  canvas: { background: string; width: ExprValue; height: ExprValue };
-  params: Record<string, ParamSpec>;
-  vars: Record<string, ExprValue>;
-  missingPolicy: MissingPolicy;
-  layers: LayerSpec[];
-}
-
 // ---------------------------------------------------------------------------
 // Photos & metadata
 // ---------------------------------------------------------------------------
-
-export interface PhotoMetadata {
-  make?: string | null;
-  model?: string | null;
-  lens?: string | null;
-  lensOverride?: string | null;
-  focalLength?: number | null;
-  fNumber?: number | null;
-  exposureTime?: number | null;
-  iso?: number | null;
-  dateTimeOriginal?: string | null;
-  cameraOverride?: string | null;
-  copyright?: string | null;
-  hasExif: boolean;
-}
 
 export interface PhotoInfo {
   path: string;
@@ -132,6 +19,7 @@ export interface PhotoInfo {
   hasAlpha: boolean;
   warnings: string[];
   thumbnailPath?: string | null;
+  sourceBitDepth?: number | null;
 }
 
 export interface ImportSkipped {
@@ -148,61 +36,10 @@ export interface ImportOutcome {
 // Scene / layout
 // ---------------------------------------------------------------------------
 
-export interface Composition {
-  zoom: number;
-  centerX: number;
-  centerY: number;
-  angle?: number;
-  cropRatio?: number | null;
-}
-
-export interface TextOverrides {
-  visible: boolean;
-  content?: string;
-  font?: FontRequest;
-  color?: string;
-  opacity?: number;
-  autoFit?: boolean;
-  letterSpacing?: number;
-}
-
-export interface SourceSize {
+export interface CustomLogoInfo {
   width: number;
   height: number;
-}
-
-export interface SceneRequest {
-  template: Template;
-  params: Record<string, number>;
-  text: TextOverrides;
-  author: string;
-  metadata: PhotoMetadata;
-  source: SourceSize;
-  composition: Composition;
-  preview: boolean;
-  maxDimension?: number;
-}
-
-export interface RectF {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface CoverTransform {
-  srcX: number;
-  srcY: number;
-  srcW: number;
-  srcH: number;
-  quadSrc?: Array<[number, number]> | null;
-}
-
-export interface ResolvedText {
-  text: string;
-  missing: string[];
-  unknown: string[];
-  usedPlaceholder: boolean;
+  aspect: number;
 }
 
 export interface ResolvedParam {
@@ -221,62 +58,6 @@ export interface ResolvedParam {
   advanced: boolean;
   pixelValue?: number;
   pixelLabel?: string;
-}
-
-export interface LayoutWarning {
-  code: string;
-  message: string;
-}
-
-export interface BackdropResolved {
-  kind: "backdrop";
-  id: string;
-  radius: number;
-  overscan: number;
-  dim: number;
-  dimColor: string;
-  proxyLongEdge: number;
-}
-
-export interface PhotoResolved {
-  kind: "photo";
-  id: string;
-  frame: RectF;
-  fit: "natural" | "cover";
-  cover?: CoverTransform;
-}
-
-export interface TextResolved {
-  kind: "text";
-  id: string;
-  rawText: string;
-  resolved: ResolvedText;
-  size: number;
-  color: string;
-  opacity: number;
-  font: FontRequest;
-  bounds: RectF;
-  offsetX: number;
-  offsetY: number;
-  align: string;
-  valign: string;
-  autoFit: AutoFitSpec;
-  letterSpacing: number;
-}
-
-export type ResolvedLayer = BackdropResolved | PhotoResolved | TextResolved;
-
-export interface SolvedLayout {
-  canvas: SourceSize;
-  naturalCanvas: SourceSize;
-  scale: number;
-  background: string;
-  layers: ResolvedLayer[];
-  params: ResolvedParam[];
-  warnings: LayoutWarning[];
-  maxDimensionApplied: boolean;
-  requestedFont: FontRequest;
-  missingPolicy: MissingPolicy;
 }
 
 export interface TextDiagnostics {
@@ -405,8 +186,43 @@ export interface ExportItem {
 export type ExportNamingMode = "template" | "original" | "custom";
 export type ExportSizeMode = "original" | "preset" | "custom" | "targetSize";
 export type ExportPresetId = "xiaohongshu" | "xiaohongshu34" | "moments2048" | "moments3000" | "instagram";
-export type ExportScope = "all" | "filtered" | "active";
-export type PhotoFilter = "all" | "landscape" | "portrait" | "noExif" | "custom";
+export type ExportScope = "all" | "filtered" | "active" | "selected";
+export type PhotoFilter = "all" | "landscape" | "portrait" | "noExif" | "custom" | "flagged";
+export type ExportDirStrategy = "fixed" | "photoSubdir";
+
+export interface PhotoOverrideEntry {
+  text?: Record<string, TextLayerOverride>;
+  cameraAlias?: string;
+}
+
+export interface PresetExportConfig {
+  format: "jpeg" | "png" | "webp";
+  quality: number;
+  sizeMode: ExportSizeMode;
+  presetId: ExportPresetId;
+  customMaxDimension: number;
+  targetSizeMb: number;
+  namingMode: ExportNamingMode;
+  namingTemplate: string;
+  preserveCamera: boolean;
+  preserveCopyright: boolean;
+  dirStrategy: ExportDirStrategy;
+  subdirName: string;
+  fixedDir?: string;
+}
+
+export interface RecipePreset {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  template: Template;
+  params: Record<string, number>;
+  barsUnlinked?: boolean;
+  text: SavedTextStyle;
+  author?: string;
+  export: PresetExportConfig;
+  logoStyle?: Partial<LogoStyleSettings>;
+}
 
 export interface ExportRequest {
   items: ExportItem[];
@@ -422,6 +238,8 @@ export interface ExportRequest {
   jpegQuality?: number;
   namingMode?: ExportNamingMode;
   namingTemplate?: string;
+  dirStrategy?: ExportDirStrategy;
+  subdirName?: string;
 }
 
 export interface ExportItemResult {
@@ -527,6 +345,21 @@ export interface PersistedSettings {
   uiScale: number;
   uiFontScale: UiFontScale;
   reduceMotion: boolean;
+  onboardingVersion: number;
+  onboardingDismissed: boolean;
+  shortcuts: Record<string, string | null>;
+  brandLogoEnabled: boolean;
+  brandLogoPosition: string;
+  brandLogoSize: number;
+  brandLogoOpacity: number;
+  brandLogoTint: string;
+  customLogoEnabled: boolean;
+  customLogoPosition: string;
+  customLogoSize: number;
+  customLogoOpacity: number;
+  customLogoTint: string;
+  exportDirStrategy: ExportDirStrategy;
+  exportSubdirName: string;
 }
 
 export interface GalleryOriginRect {
@@ -558,4 +391,83 @@ export interface SessionFile {
   text: SavedTextStyle;
   author: string;
   compositions: Record<string, Composition>;
+  photoOverrides?: Record<string, PhotoOverrideEntry>;
+  flaggedPaths?: string[];
 }
+
+export interface LogoStyleSettings {
+  brandLogoEnabled: boolean;
+  brandLogoPosition: string;
+  brandLogoSize: number;
+  brandLogoOpacity: number;
+  brandLogoTint: string;
+  customLogoEnabled: boolean;
+  customLogoPosition: string;
+  customLogoSize: number;
+  customLogoOpacity: number;
+  customLogoTint: string;
+}
+
+// ---------------------------------------------------------------------------
+// Rust-generated contract types (C2: generated by `ts-rs` via `cargo test -p margin-domain --test export_bindings`)
+// ---------------------------------------------------------------------------
+import type {
+  Composition as GeneratedComposition,
+  SceneRequest as GeneratedSceneRequest,
+  LayerSpec as GeneratedLayerSpec,
+  ResolvedLayer as GeneratedResolvedLayer,
+  SolvedLayout,
+  LayerSpec,
+  ResolvedLayer,
+  Template,
+  PhotoMetadata,
+  FontSpec,
+  FontRequest,
+  ExprValue,
+  TextOverrides,
+  MissingPolicy,
+  ParamSpec,
+  AutoFitSpec,
+  RectExpr,
+  RectF,
+  TextLayerOverride,
+} from "./types/generated";
+
+export type {
+  ExprValue,
+  CanvasSpec,
+  ParamSpec,
+  MissingPolicy,
+  RectExpr,
+  OffsetExpr,
+  FontSpec,
+  AutoFitSpec,
+  FontRequest,
+  TextOverrides,
+  TextLayerOverride,
+  BrandLogoRequest,
+  CustomLogoRequest,
+  CoverTransform,
+  SourceSize,
+  RectF,
+  LayoutWarning,
+  PhotoMetadata,
+  ResolvedText,
+  SolvedLayout,
+  Template,
+  LayerSpec,
+  ResolvedLayer,
+} from "./types/generated";
+
+export type Composition = Omit<GeneratedComposition, "angle"> & { angle?: number };
+export type SceneRequest = Omit<GeneratedSceneRequest, "textLayers" | "composition"> & { textLayers?: Record<string, TextLayerOverride>; composition: Composition };
+export type PhotoLayerSpec = Extract<GeneratedLayerSpec, { type: "photo" }>;
+export type BackdropLayerSpec = Extract<GeneratedLayerSpec, { type: "blurred-backdrop" }>;
+export type TextLayerSpec = Extract<GeneratedLayerSpec, { type: "text" }>;
+export type ImageLayerSpec = Extract<GeneratedLayerSpec, { type: "image" }>;
+export type ShapeLayerSpec = Extract<GeneratedLayerSpec, { type: "shape" }>;
+export type BackdropResolved = Extract<GeneratedResolvedLayer, { kind: "backdrop" }>;
+export type PhotoResolved = Extract<GeneratedResolvedLayer, { kind: "photo" }>;
+export type TextResolved = Extract<GeneratedResolvedLayer, { kind: "text" }>;
+export type ImageResolved = Extract<GeneratedResolvedLayer, { kind: "image" }>;
+export type ShapeResolved = Extract<GeneratedResolvedLayer, { kind: "shape" }>;

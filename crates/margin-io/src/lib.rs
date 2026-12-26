@@ -8,11 +8,14 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
-pub const MAX_MSFRAME_PACKAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_MSFRAME_PACKAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MSFRAME_JSON_BYTES: usize = 256 * 1024;
 pub const MAX_MSFRAME_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_MSFRAME_UNCOMPRESSED_BYTES: usize = 6 * 1024 * 1024;
-pub const MAX_MSFRAME_ENTRIES: usize = 24;
+pub const MAX_MSFRAME_UNCOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_MSFRAME_ENTRIES: usize = 48;
+pub const MAX_ASSET_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_ASSET_DIMENSION: u32 = 4096;
+pub const MAX_ASSET_TOTAL_PIXELS: u64 = 64_000_000;
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum IoError {
@@ -42,6 +45,8 @@ pub enum IoError {
 pub struct LoadedFrame {
     pub template: Template,
     pub preview_png: Vec<u8>,
+    /// Raw validated PNG/JPEG bytes for `assets/...` entries keyed by entry name.
+    pub assets: std::collections::HashMap<String, Vec<u8>>,
 }
 
 fn validate_entry_name(name: &str) -> Result<(), IoError> {
@@ -90,6 +95,9 @@ pub fn validate_template_deep(template: &Template) -> Result<(), IoError> {
                 composition: Default::default(),
                 preview,
                 max_dimension: None,
+                text_layers: Default::default(),
+                brand_logo: None,
+                custom_logo: None,
             };
             let layout = solve_scene(&req)
                 .map_err(|e| IoError::Validation(format!("{sw}×{sh} 试算失败：{e}")))?;
@@ -99,6 +107,89 @@ pub fn validate_template_deep(template: &Template) -> Result<(), IoError> {
         }
     }
     Ok(())
+}
+
+fn validate_asset_entry_name(name: &str) -> Result<(), IoError> {
+    validate_entry_name(name)?;
+    let Some(file_name) = name.strip_prefix("assets/") else {
+        return Err(IoError::Security(name.to_string()));
+    };
+    if file_name.is_empty() || file_name.contains('/') || file_name.starts_with('.') {
+        return Err(IoError::Security(name.to_string()));
+    }
+    let lower = file_name.to_ascii_lowercase();
+    if !(lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) {
+        return Err(IoError::Security(format!("{name}（assets 仅允许 PNG/JPEG）")));
+    }
+    Ok(())
+}
+
+fn jpeg_header_dimensions(bytes: &[u8]) -> Result<(u32, u32), IoError> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return Err(IoError::Package("JPEG 文件头无效".into()));
+    }
+    let mut i = 2usize;
+    while i + 3 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            return Err(IoError::Package("JPEG 段长度无效".into()));
+        }
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            if seg_len < 7 {
+                return Err(IoError::Package("JPEG SOF 段过短".into()));
+            }
+            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+            let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            return Ok((w, h));
+        }
+        i += seg_len;
+    }
+    Err(IoError::Package("JPEG 未找到 SOF 尺寸段".into()))
+}
+
+fn validate_image_asset_bytes(name: &str, bytes: &[u8]) -> Result<(u32, u32), IoError> {
+    if bytes.len() > MAX_ASSET_FILE_BYTES {
+        return Err(IoError::Package(format!("贴图 `{name}` 超过 10 MB 文件大小限制")));
+    }
+    let lower = name.to_ascii_lowercase();
+    let dims = if lower.ends_with(".png") {
+        if bytes.len() < 24 || !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) || &bytes[12..16] != b"IHDR" {
+            return Err(IoError::Security(format!("贴图 `{name}` 扩展名为 PNG 但文件头魔数不符")));
+        }
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        (w, h)
+    } else {
+        jpeg_header_dimensions(bytes).map_err(|_| IoError::Security(format!("贴图 `{name}` 不是有效的 JPEG 文件")))?
+    };
+    if dims.0 == 0 || dims.1 == 0 || dims.0 > MAX_ASSET_DIMENSION || dims.1 > MAX_ASSET_DIMENSION {
+        return Err(IoError::Package(format!(
+            "贴图 `{name}` 尺寸 {}×{} 超过单张 {}×{} 像素上限",
+            dims.0, dims.1, MAX_ASSET_DIMENSION, MAX_ASSET_DIMENSION
+        )));
+    }
+    Ok(dims)
 }
 
 /// Read and validate a `.msframe` ZIP package. Limits entry count, uncompressed
@@ -118,6 +209,8 @@ pub fn load_msframe(package: &[u8]) -> Result<LoadedFrame, IoError> {
     let mut total_uncompressed = 0usize;
     let mut template_json: Option<String> = None;
     let mut preview_png: Vec<u8> = Vec::new();
+    let mut assets: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    let mut total_asset_pixels: u64 = 0;
     for i in 0..archive.len() {
         let file = archive
             .by_index(i)
@@ -162,26 +255,58 @@ pub fn load_msframe(package: &[u8]) -> Result<LoadedFrame, IoError> {
                 }
                 preview_png = bytes;
             }
-            other => {
-                // Reserved for future `assets/` (logos, shapes). Bounded and
-                // validated above, ignored by the v1 renderer.
-                if !other.starts_with("assets/") {
-                    return Err(IoError::Package(format!("未知的模板包条目 `{other}`")));
+            other if other.starts_with("assets/") => {
+                validate_asset_entry_name(other)?;
+                if declared > MAX_ASSET_FILE_BYTES {
+                    return Err(IoError::Package(format!("贴图 `{other}` 超过 10 MB 大小限制")));
                 }
+                let mut bytes = Vec::with_capacity(declared.min(MAX_ASSET_FILE_BYTES));
+                file.take((MAX_ASSET_FILE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| IoError::Package(format!("读取贴图 `{other}` 失败：{e}")))?;
+                let (w, h) = validate_image_asset_bytes(other, &bytes)?;
+                total_asset_pixels = total_asset_pixels.saturating_add(w as u64 * h as u64);
+                if total_asset_pixels > MAX_ASSET_TOTAL_PIXELS {
+                    return Err(IoError::Package("模板包内贴图总像素预算超出上限".into()));
+                }
+                assets.insert(other.to_string(), bytes);
+            }
+            other => {
+                return Err(IoError::Package(format!("未知的模板包条目 `{other}`")));
             }
         }
     }
     let json = template_json.ok_or_else(|| IoError::Package("模板包缺少 template.json".into()))?;
     let template = Template::from_json_str(&json)?;
+    for layer in &template.layers {
+        if let margin_domain::LayerSpec::Image(im) = layer {
+            if im.source.starts_with("assets/") && !assets.contains_key(&im.source) {
+                return Err(IoError::Package(format!(
+                    "贴图层 `{}` 引用的包内贴图 `{}` 不存在",
+                    im.id, im.source
+                )));
+            }
+        }
+    }
     validate_template_deep(&template)?;
     Ok(LoadedFrame {
         template,
         preview_png,
+        assets,
     })
 }
 
 /// Pack a validated template and preview PNG into a `.msframe` archive.
 pub fn pack_msframe(template: &Template, preview_png: &[u8]) -> Result<Vec<u8>, IoError> {
+    pack_msframe_with_assets(template, preview_png, &[])
+}
+
+/// Pack a template with additional validated `assets/...` image files.
+pub fn pack_msframe_with_assets(
+    template: &Template,
+    preview_png: &[u8],
+    assets: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, IoError> {
     validate_template_deep(template)?;
     let json = serde_json::to_vec_pretty(template).map_err(|e| IoError::Json(e.to_string()))?;
     if json.len() > MAX_MSFRAME_JSON_BYTES {
@@ -202,6 +327,25 @@ pub fn pack_msframe(template: &Template, preview_png: &[u8]) -> Result<Vec<u8>, 
             .map_err(|e| IoError::Package(e.to_string()))?;
         writer
             .write_all(preview_png)
+            .map_err(|e| IoError::Package(e.to_string()))?;
+    }
+    let mut seen_assets = std::collections::HashSet::new();
+    let mut total_pixels: u64 = 0;
+    for (name, bytes) in assets {
+        validate_asset_entry_name(name)?;
+        if !seen_assets.insert(name) {
+            return Err(IoError::Package(format!("贴图 `{name}` 重复")));
+        }
+        let (w, h) = validate_image_asset_bytes(name, bytes)?;
+        total_pixels = total_pixels.saturating_add(w as u64 * h as u64);
+        if total_pixels > MAX_ASSET_TOTAL_PIXELS {
+            return Err(IoError::Package("贴图总像素预算超出上限".into()));
+        }
+        writer
+            .start_file(name.as_str(), options)
+            .map_err(|e| IoError::Package(e.to_string()))?;
+        writer
+            .write_all(bytes)
             .map_err(|e| IoError::Package(e.to_string()))?;
     }
     let cursor = writer
@@ -231,15 +375,20 @@ pub fn load_user_msframe(package: &[u8]) -> Result<LoadedFrame, IoError> {
 const BUILTIN_BLUR: &[u8] = include_bytes!("../../../templates/blur-frame.msframe");
 const BUILTIN_WHITE: &[u8] = include_bytes!("../../../templates/white-paper.msframe");
 const BUILTIN_CINEMA: &[u8] = include_bytes!("../../../templates/cinema-black.msframe");
+const BUILTIN_MAT_CARD: &[u8] = include_bytes!("../../../templates/mat-card.msframe");
+const BUILTIN_FILM_LINE: &[u8] = include_bytes!("../../../templates/film-line.msframe");
 
-/// Load the three built-in templates from their `.msframe` resources so the
+/// Load the built-in templates from their `.msframe` resources so the
 /// built-ins follow the exact same parser/validator as imported templates.
 pub fn load_builtin_frames() -> Result<Vec<LoadedFrame>, IoError> {
-    let mut out = Vec::with_capacity(3);
+    let mut out = Vec::with_capacity(BUILTIN_IDS_COUNT);
+    const BUILTIN_IDS_COUNT: usize = 5;
     for (expected_id, bytes) in [
         ("blur-frame", BUILTIN_BLUR),
         ("white-paper", BUILTIN_WHITE),
         ("cinema-black", BUILTIN_CINEMA),
+        ("mat-card", BUILTIN_MAT_CARD),
+        ("film-line", BUILTIN_FILM_LINE),
     ] {
         let frame = load_msframe(bytes)?;
         if frame.template.id != expected_id {
@@ -450,7 +599,7 @@ mod tests {
     #[test]
     fn builtin_packages_load_and_match_ids() {
         let frames = load_builtin_frames().unwrap();
-        assert_eq!(frames.len(), 3);
+        assert_eq!(frames.len(), 5);
         assert_eq!(frames[0].template.id, "blur-frame");
         assert!(frames[0].preview_png.starts_with(&[0x89, b'P', b'N', b'G']));
     }
@@ -496,8 +645,10 @@ mod tests {
         let bad = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"vars":{"a":"b + 1","b":"a + 1"},"layers":[{"id":"p","type":"photo","frame":{"x":0,"y":0,"w":10,"h":10},"fit":"natural"}]}"##;
         let t = Template::from_json_str(bad).unwrap();
         assert!(validate_template_deep(&t).is_err());
-        let unknown_layer = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"s","type":"shape"}]}"##;
+        let unknown_layer = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"s","type":"bezier-path"}]}"##;
         assert!(matches!(Template::from_json_str(unknown_layer), Err(TemplateError::UnsupportedLayer(_))));
+        let v1_with_shape = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"p","type":"photo","frame":{"x":0,"y":0,"w":10,"h":10},"fit":"natural"},{"id":"s","type":"shape","kind":"rect","frame":{"x":0,"y":0,"w":5,"h":5},"color":"#FFFFFF"}]}"##;
+        assert!(Template::from_json_str(v1_with_shape).is_err());
     }
 
     #[test]
@@ -521,5 +672,84 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod asset_security_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn real_png() -> Vec<u8> { [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 6, 0, 0, 0, 169, 241, 158, 126, 0, 0, 0, 21, 73, 68, 65, 84, 120, 156, 99, 60, 97, 36, 247, 159, 1, 9, 48, 33, 115, 136, 19, 0, 0, 137, 238, 2, 31, 203, 60, 122, 197, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130].to_vec() }
+
+    fn template_with_asset(source: &str) -> Template {
+        let json = format!(
+            r##"{{"schema":"margins.frame/2","id":"img-test","name":"贴图测试","canvas":{{"background":"#FFFFFF","width":"SW + 40","height":"SH + 60"}},"layers":[{{"id":"p","type":"photo","fit":"natural","frame":{{"x":20,"y":20,"w":"SW","h":"SH"}}}},{{"id":"logo","type":"image","source":"__SRC__","frame":{{"x":20,"y":"H - 25","w":60,"h":20}},"fit":"contain"}}]}}"##,
+        ).replace("__SRC__", source);
+        Template::from_json_str(&json).unwrap()
+    }
+
+    fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            w.start_file(*name, opts).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn valid_asset_pack_and_load_roundtrip() {
+        let t = template_with_asset("assets/logo.png");
+        let png = real_png();
+        let pkg = pack_msframe_with_assets(&t, &[], &[("assets/logo.png".into(), png.clone())]).unwrap();
+        let loaded = load_msframe(&pkg).unwrap();
+        assert_eq!(loaded.assets.get("assets/logo.png"), Some(&png));
+        assert!(loaded.template.uses_v2_layers());
+    }
+
+    #[test]
+    fn rejects_missing_referenced_asset_and_external_sources() {
+        let t = template_with_asset("assets/missing.png");
+        let json = serde_json::to_vec_pretty(&t).unwrap();
+        let zip_bytes = make_zip(&[("template.json", &json)]);
+        assert!(load_msframe(&zip_bytes).is_err());
+
+        for bad_src in ["https://evil.example/logo.png", "C:/Windows/logo.png", "file:///C:/x.png", "../secret.png", "assets/../escape.png", "assets\\evil.png"] {
+            assert!(margin_domain::template::validate_image_source(bad_src).is_err(), "must reject {bad_src}");
+            let good_json = serde_json::to_string(&template_with_asset("assets/ok.png")).unwrap();
+            let bad_json = good_json.replace("assets/ok.png", bad_src);
+            assert!(Template::from_json_str(&bad_json).is_err(), "template parse must reject {bad_src}");
+        }
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_non_image_extensions_in_assets() {
+        let z1 = make_zip(&[("assets/../evil.png", &real_png())]);
+        assert!(load_msframe(&z1).is_err());
+        let z2 = make_zip(&[("assets/evil.svg", b"<svg onload=alert(1)></svg>")]);
+        assert!(load_msframe(&z2).is_err());
+        let z3 = make_zip(&[("assets/evil.webp", b"RIFFxxxxWEBP")]);
+        assert!(load_msframe(&z3).is_err());
+        let z4 = make_zip(&[("assets/nested/x.png", &real_png())]);
+        assert!(load_msframe(&z4).is_err());
+    }
+
+    #[test]
+    fn rejects_magic_spoofing_and_header_bombs() {
+        let fake = make_zip(&[("assets/fake.png", b"MZ\x90\x00not-a-png")]);
+        assert!(load_msframe(&fake).is_err());
+
+        let mut bomb = real_png();
+        bomb[16..20].copy_from_slice(&50000u32.to_be_bytes());
+        bomb[20..24].copy_from_slice(&50000u32.to_be_bytes());
+        let z = make_zip(&[("assets/bomb.png", &bomb)]);
+        assert!(load_msframe(&z).is_err());
+
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x50, 0x00, 0x50, 0x00];
+        jpg.resize(24, 0);
+        assert!(validate_image_asset_bytes("assets/huge.jpg", &jpg).is_err());
     }
 }

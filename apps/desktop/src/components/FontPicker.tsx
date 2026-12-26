@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { AlertCircle, Check, ChevronDown, Search, Star } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
-import type { SystemFont } from "../types";
+import type { FontRequest, SystemFont } from "../types";
 
 const ROW_H = 52;
 const LIST_H = 316;
@@ -30,16 +30,24 @@ export default function FontPicker({
   open,
   onOpenChange,
   invalid,
+  overrideFont,
+  onSelectFont,
+  overrideText,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   invalid?: boolean;
+  overrideFont?: FontRequest;
+  onSelectFont?: (font: SystemFont) => void;
+  overrideText?: string;
 }) {
   const fonts = useAppStore((s) => s.fonts);
-  const currentFont = useAppStore((s) => s.textFont);
+  const storeFont = useAppStore((s) => s.textFont);
+  const currentFont = overrideFont ?? storeFont;
   const recentIds = useAppStore((s) => s.recentFontIds);
   const favoriteIds = useAppStore((s) => s.favoriteFontIds);
-  const setFont = useAppStore((s) => s.setFont);
+  const storeSetFont = useAppStore((s) => s.setFont);
+  const setFont = onSelectFont ?? storeSetFont;
   const toggleFavoriteFont = useAppStore((s) => s.toggleFavoriteFont);
   const resolvedText = useAppStore((s) => {
     const layer = s.previewHeader?.layout.layers.find((l) => l.kind === "text");
@@ -51,7 +59,7 @@ export default function FontPicker({
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const sampleText = useMemo(() => normalizeTextPreview(resolvedText), [resolvedText]);
+  const sampleText = useMemo(() => normalizeTextPreview(overrideText ?? resolvedText), [overrideText, resolvedText]);
 
   useEffect(() => {
     if (open) {

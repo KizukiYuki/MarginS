@@ -5,6 +5,7 @@ mod clipboard;
 mod commands;
 mod export;
 mod import;
+mod image_assets;
 mod preview;
 mod state;
 mod templates;
@@ -89,6 +90,9 @@ pub fn run() {
             commands::save_state_file,
             commands::open_folder,
             commands::reveal_file,
+            commands::set_custom_logo,
+            commands::clear_custom_logo,
+            commands::get_custom_logo,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MarginS");

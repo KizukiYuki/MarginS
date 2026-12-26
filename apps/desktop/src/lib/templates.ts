@@ -8,7 +8,7 @@ import type {
   TextLayerSpec,
 } from "../types";
 
-export const BUILTIN_TEMPLATE_IDS = ["blur-frame", "white-paper", "cinema-black"] as const;
+export const BUILTIN_TEMPLATE_IDS = ["blur-frame", "white-paper", "cinema-black", "mat-card", "film-line"] as const;
 
 export function cloneTemplate(template: Template): Template {
   return JSON.parse(JSON.stringify(template)) as Template;
@@ -36,6 +36,10 @@ export function normalizeParams(template: Template, incoming?: Record<string, nu
 
 export function textLayerSpec(template: Template): TextLayerSpec | undefined {
   return template.layers.find((l): l is TextLayerSpec => l.type === "text");
+}
+
+export function textLayerSpecs(template: Template): TextLayerSpec[] {
+  return template.layers.filter((l): l is TextLayerSpec => l.type === "text");
 }
 
 export function photoLayerSpec(template: Template): PhotoLayerSpec | undefined {

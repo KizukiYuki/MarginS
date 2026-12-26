@@ -9,9 +9,10 @@ import {
   UserRound,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { replaceCaptionSeparator } from "../lib/templates";
+import { replaceCaptionSeparator, textLayerSpecs } from "../lib/templates";
 import { useAppStore } from "../store/useAppStore";
-import type { TextLayerSpec } from "../types";
+import { selectPhotoByPath } from "../store/selectors";
+import type { FontRequest, TextLayerSpec } from "../types";
 import FontPicker, { isCurrentFontInstalled } from "./FontPicker";
 import ParamSliderRow from "./ParamControls";
 import { CollapsibleSection, Slider, Switch } from "./ui";
@@ -52,36 +53,46 @@ export default function TextPanel() {
   const template = useAppStore((s) => s.template);
   const params = useAppStore((s) => s.params);
   const author = useAppStore((s) => s.author);
-  const textContent = useAppStore((s) => s.textContent);
-  const textVisible = useAppStore((s) => s.textVisible);
-  const textFont = useAppStore((s) => s.textFont);
-  const fontCustomized = useAppStore((s) => s.fontCustomized);
-  const textColor = useAppStore((s) => s.textColor);
-  const colorCustomized = useAppStore((s) => s.colorCustomized);
-  const textOpacity = useAppStore((s) => s.textOpacity);
-  const textAutoFit = useAppStore((s) => s.textAutoFit);
-  const letterSpacingEm = useAppStore((s) => s.textLetterSpacingEm);
+  const globalTextContent = useAppStore((s) => s.textContent);
+  const globalTextVisible = useAppStore((s) => s.textVisible);
+  const globalTextFont = useAppStore((s) => s.textFont);
+  const globalFontCustomized = useAppStore((s) => s.fontCustomized);
+  const globalTextColor = useAppStore((s) => s.textColor);
+  const globalColorCustomized = useAppStore((s) => s.colorCustomized);
+  const globalTextOpacity = useAppStore((s) => s.textOpacity);
+  const globalTextAutoFit = useAppStore((s) => s.textAutoFit);
+  const globalLetterSpacingEm = useAppStore((s) => s.textLetterSpacingEm);
+  const activeTextLayerId = useAppStore((s) => s.activeTextLayerId);
+  const layerTextStyles = useAppStore((s) => s.layerTextStyles);
+  const photoOverrides = useAppStore((s) => s.photoOverrides);
+  const activePath = useAppStore((s) => s.activePath);
+  const activePhoto = useAppStore(selectPhotoByPath);
   const fonts = useAppStore((s) => s.fonts);
   const layout = useAppStore((s) => (s.previewPhotoPath === s.activePath ? s.previewHeader?.layout ?? null : null));
-  const diagnostics = useAppStore((s) =>
-    s.previewPhotoPath === s.activePath ? s.previewHeader?.texts?.[0]?.diagnostics ?? null : null,
-  );
+  const headerTexts = useAppStore((s) => (s.previewPhotoPath === s.activePath ? s.previewHeader?.texts ?? [] : []));
 
+  const storeSetFont = useAppStore((s) => s.setFont);
   const updateAuthor = useAppStore((s) => s.updateAuthor);
   const appendCopyright = useAppStore((s) => s.appendCopyright);
-  const updateTextContent = useAppStore((s) => s.updateTextContent);
-  const commitTextContent = useAppStore((s) => s.commitTextContent);
-  const setTextVisible = useAppStore((s) => s.setTextVisible);
-  const setTextAutoFit = useAppStore((s) => s.setTextAutoFit);
-  const setTextOpacityLive = useAppStore((s) => s.setTextOpacityLive);
-  const setLetterSpacingLive = useAppStore((s) => s.setLetterSpacingLive);
+  const storeUpdateTextContent = useAppStore((s) => s.updateTextContent);
+  const storeCommitTextContent = useAppStore((s) => s.commitTextContent);
+  const storeSetTextVisible = useAppStore((s) => s.setTextVisible);
+  const storeSetTextAutoFit = useAppStore((s) => s.setTextAutoFit);
+  const storeSetTextOpacityLive = useAppStore((s) => s.setTextOpacityLive);
+  const storeSetLetterSpacingLive = useAppStore((s) => s.setLetterSpacingLive);
   const commitInteraction = useAppStore((s) => s.commitInteraction);
-  const updateTextColor = useAppStore((s) => s.updateTextColor);
-  const setTextColorDirect = useAppStore((s) => s.setTextColorDirect);
-  const resetTextColor = useAppStore((s) => s.resetTextColor);
+  const storeUpdateTextColor = useAppStore((s) => s.updateTextColor);
+  const storeSetTextColorDirect = useAppStore((s) => s.setTextColorDirect);
+  const storeResetTextColor = useAppStore((s) => s.resetTextColor);
   const setParamLive = useAppStore((s) => s.setParamLive);
   const setParamDirect = useAppStore((s) => s.setParamDirect);
-  const useTemplateDefaultFont = useAppStore((s) => s.useTemplateDefaultFont);
+  const storeUseTemplateDefaultFont = useAppStore((s) => s.useTemplateDefaultFont);
+  const setActiveTextLayer = useAppStore((s) => s.setActiveTextLayer);
+  const setLayerTextStyle = useAppStore((s) => s.setLayerTextStyle);
+  const setLayerTextStyleLive = useAppStore((s) => s.setLayerTextStyleLive);
+  const resetLayerTextStyle = useAppStore((s) => s.resetLayerTextStyle);
+  const setPhotoTextOverride = useAppStore((s) => s.setPhotoTextOverride);
+  const clearPhotoOverrides = useAppStore((s) => s.clearPhotoOverrides);
   const refreshFonts = useAppStore((s) => s.refreshFonts);
   const fontScanning = useAppStore((s) => s.fontScanning);
 
@@ -89,21 +100,99 @@ export default function TextPanel() {
   const [moreOpen, setMoreOpen] = useState(false);
   const contentRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
+  const textSpecs = useMemo(() => (template ? textLayerSpecs(template) : []), [template]);
+  const primaryLayerId = textSpecs[0]?.id ?? "";
+  const activeLayerId = textSpecs.some((t) => t.id === activeTextLayerId) ? (activeTextLayerId as string) : primaryLayerId;
+  const isPrimaryLayer = activeLayerId === primaryLayerId;
   const textSpec = useMemo(
-    () => template?.layers.find((l): l is TextLayerSpec => l.type === "text"),
-    [template],
+    () => textSpecs.find((t) => t.id === activeLayerId) ?? textSpecs[0],
+    [textSpecs, activeLayerId],
   );
+  const activeOverride = layerTextStyles[activeLayerId] ?? {};
+  const textContent = isPrimaryLayer ? globalTextContent : (activeOverride.content ?? textSpec?.text ?? "");
+  const textVisible = isPrimaryLayer ? globalTextVisible : (activeOverride.visible ?? true);
+  const textFont: FontRequest = isPrimaryLayer
+    ? globalTextFont
+    : activeOverride.font
+      ? activeOverride.font
+      : textSpec
+        ? { postscript: textSpec.font.postscript, family: textSpec.font.family, style: textSpec.font.style, fallback: [...textSpec.font.fallback] }
+        : globalTextFont;
+  const fontCustomized = isPrimaryLayer ? globalFontCustomized : Boolean(activeOverride.font);
+  const textColor = isPrimaryLayer ? globalTextColor : (activeOverride.color ?? textSpec?.color ?? globalTextColor);
+  const colorCustomized = isPrimaryLayer ? globalColorCustomized : Boolean(activeOverride.color);
+  const textOpacity = isPrimaryLayer ? globalTextOpacity : (activeOverride.opacity ?? textSpec?.opacity ?? 1);
+  const textAutoFit = isPrimaryLayer ? globalTextAutoFit : (activeOverride.autoFit ?? textSpec?.autoFit.enabled ?? true);
+  const sizeScale = isPrimaryLayer ? 1 : (activeOverride.sizeScale ?? 1);
   const resolvedLayer = useMemo(
-    () => (layout?.layers.find((l) => l.kind === "text") ?? null) as import("../types").TextResolved | null,
-    [layout],
+    () => (layout?.layers.find((l) => l.kind === "text" && l.id === activeLayerId) as import("../types").TextResolved | undefined)
+      ?? (layout?.layers.find((l) => l.kind === "text") as import("../types").TextResolved | undefined)
+      ?? null,
+    [layout, activeLayerId],
   );
+  const letterSpacingEm = isPrimaryLayer
+    ? globalLetterSpacingEm
+    : (activeOverride.letterSpacing ?? 0) / Math.max(8, resolvedLayer?.size ?? 32);
+  const diagnostics = useMemo(
+    () => headerTexts.find((t) => t.id === activeLayerId)?.diagnostics ?? headerTexts[0]?.diagnostics ?? null,
+    [headerTexts, activeLayerId],
+  );
+  const photoEntry = (activePath ? photoOverrides[activePath] : undefined);
+  const photoTextOv = photoEntry?.text?.[activeLayerId]?.content ?? "";
+  const photoOverrideCount = photoEntry ? Object.keys(photoEntry).filter((k) => k !== "text" || Object.keys(photoEntry.text ?? {}).length > 0).length : 0;
   const resolvedParams = useMemo(() => {
-    const map: Record<string, { pixelLabel?: string; value: number }> = {};
+    const map: Record<string, { pixelLabel?: string | null; value: number }> = {};
     if (layout) for (const p of layout.params) map[p.key] = { pixelLabel: p.pixelLabel, value: p.value };
     return map;
   }, [layout]);
 
   if (!template) return null;
+
+  const updateTextContent = (v: string) => {
+    if (isPrimaryLayer) storeUpdateTextContent(v);
+    else setLayerTextStyleLive(activeLayerId, { content: v });
+  };
+  const commitTextContent = (v: string) => {
+    if (isPrimaryLayer) storeCommitTextContent(v);
+    else setLayerTextStyle(activeLayerId, { content: v });
+  };
+  const setTextVisible = (v: boolean) => {
+    if (isPrimaryLayer) storeSetTextVisible(v);
+    else setLayerTextStyle(activeLayerId, { visible: v });
+  };
+  const setTextAutoFit = (v: boolean) => {
+    if (isPrimaryLayer) storeSetTextAutoFit(v);
+    else setLayerTextStyle(activeLayerId, { autoFit: v });
+  };
+  const setTextOpacityLive = (v: number) => {
+    if (isPrimaryLayer) storeSetTextOpacityLive(v);
+    else setLayerTextStyleLive(activeLayerId, { opacity: v });
+  };
+  const setLetterSpacingLive = (v: number) => {
+    if (isPrimaryLayer) storeSetLetterSpacingLive(v);
+    else setLayerTextStyleLive(activeLayerId, { letterSpacing: v * Math.max(8, resolvedLayer?.size ?? 32) });
+  };
+  const updateTextColor = (hex: string) => {
+    if (isPrimaryLayer) storeUpdateTextColor(hex);
+    else setLayerTextStyleLive(activeLayerId, { color: hex });
+  };
+  const setTextColorDirect = (hex: string) => {
+    if (isPrimaryLayer) storeSetTextColorDirect(hex);
+    else setLayerTextStyle(activeLayerId, { color: hex });
+  };
+  const resetTextColor = () => {
+    if (isPrimaryLayer) storeResetTextColor();
+    else setLayerTextStyle(activeLayerId, { color: undefined });
+  };
+  const useTemplateDefaultFont = () => {
+    if (isPrimaryLayer) storeUseTemplateDefaultFont();
+    else setLayerTextStyle(activeLayerId, { font: undefined });
+  };
+  const handleSelectFont = (f: (typeof fonts)[number]) => {
+    const req = { postscript: f.postscript, family: f.family, style: f.style, fallback: textFont.fallback };
+    if (isPrimaryLayer) storeSetFont(f);
+    else setLayerTextStyle(activeLayerId, { font: req });
+  };
 
   const multiLine = (textSpec?.autoFit.maxLines ?? 1) > 1;
   const resolvedText = resolvedLayer?.resolved.text ?? "（等待预览…）";
@@ -184,6 +273,58 @@ export default function TextPanel() {
           </div>
         )}
       </div>
+
+      {textSpecs.length > 1 ? (
+        <div className="space-y-2 border border-line bg-surface-app p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui-body font-semibold text-content-strong">文字图层</span>
+            <span className="chip-muted">共 {textSpecs.length} 层</span>
+          </div>
+          <select
+            className="field"
+            value={activeLayerId}
+            onChange={(e) => setActiveTextLayer(e.target.value)}
+            aria-label="选择文字图层"
+          >
+            {textSpecs.map((t, idx) => (
+              <option key={t.id} value={t.id}>
+                第 {idx + 1} 层 · {(layerTextStyles[t.id]?.content ?? t.text).slice(0, 18)}
+              </option>
+            ))}
+          </select>
+          {!isPrimaryLayer && Object.keys(activeOverride).length > 0 ? (
+            <button type="button" className="btn-ghost px-2 py-1 text-ui-caption" onClick={() => resetLayerTextStyle(activeLayerId)}>
+              <RotateCcw size={11} /> 恢复此层模板默认
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activePhoto ? (
+        <div className="space-y-2 border border-line bg-surface-app p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui-small font-semibold text-content-strong">仅此张自定义文字</span>
+            {photoOverrideCount > 0 ? (
+              <button type="button" className="text-ui-caption text-accent-text underline underline-offset-2" onClick={() => clearPhotoOverrides(activePhoto.path)}>
+                恢复跟随全局
+              </button>
+            ) : null}
+          </div>
+          <p className="text-ui-caption leading-relaxed text-content-muted">
+            只作用于当前这张照片（{activePhoto.fileName}），其余照片保持上方全局设置。
+          </p>
+          <input
+            type="text"
+            className="field"
+            value={photoTextOv}
+            onChange={(e) => setPhotoTextOverride(activePhoto.path, activeLayerId, { content: e.target.value || undefined })}
+            placeholder="本张专属文案（留空则跟随上方文字内容）"
+            maxLength={120}
+            aria-label="本张专属文案"
+            spellCheck={false}
+          />
+        </div>
+      ) : null}
 
       {/* Text content */}
       <div className="space-y-2">
@@ -316,7 +457,7 @@ export default function TextPanel() {
             <span className="text-ui-micro text-content-faint">模板默认</span>
           )}
         </div>
-        <FontPicker open={fontPickerOpen} onOpenChange={setFontPickerOpen} invalid={primaryMissing} />
+        <FontPicker open={fontPickerOpen} onOpenChange={setFontPickerOpen} invalid={primaryMissing} overrideFont={textFont} onSelectFont={handleSelectFont} overrideText={textContent} />
 
         {primaryMissing ? (
           <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-ui-caption leading-relaxed text-warning">
@@ -490,6 +631,38 @@ export default function TextPanel() {
         onToggle={() => setMoreOpen((v) => !v)}
       >
         <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui-small font-medium text-content-secondary">水平对齐</span>
+            <div className="flex border border-line">
+              {([["left", "左"], ["center", "中"], ["right", "右"]] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`px-2.5 py-1 text-ui-caption ${(activeOverride.align ?? textSpec?.align ?? "center") === val ? "bg-accent text-on-accent" : "text-content-secondary"}`}
+                  onClick={() => setLayerTextStyle(activeLayerId, { align: val })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!isPrimaryLayer ? (
+            <div>
+              <div className="mb-1 flex items-baseline justify-between">
+                <span className="text-ui-small font-medium text-content-secondary">字号比例（相对模板）</span>
+                <span className="font-mono text-ui-small text-accent-text">{Math.round(sizeScale * 100)}%</span>
+              </div>
+              <Slider
+                value={sizeScale}
+                min={0.5}
+                max={2}
+                step={0.05}
+                onChange={(v) => setLayerTextStyleLive(activeLayerId, { sizeScale: v })}
+                onCommit={commitInteraction}
+                ariaLabel="文字图层字号比例"
+              />
+            </div>
+          ) : null}
           <div>
             <div className="mb-1 flex items-baseline justify-between">
               <span className="text-ui-small font-medium text-content-secondary">不透明度</span>

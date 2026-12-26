@@ -1,6 +1,7 @@
 //! Pure domain layer: templates, safe expressions, canvas solving, variables
 //! and camera normalization. No window, GPU or filesystem dependencies.
 
+pub mod brand;
 pub mod camera;
 pub mod expr;
 pub mod lens;
@@ -14,22 +15,25 @@ pub use lens::{lens_display, simplify_lens};
 pub use metadata::PhotoMetadata;
 pub use scene::{
     cover_transform, cover_window_ratio, is_default_composition, normalize_angle_degrees, solve_scene,
-    CanvasSize, Composition, CoverTransform, FontRequest,
+    BrandLogoRequest, CanvasSize, Composition, CoverTransform, CustomLogoRequest, FontRequest,
     LayoutWarning, RectF, ResolvedLayer, ResolvedParam, SceneRequest, SolvedLayout, SolveError,
-    SourceSize, TextOverrides,
+    SourceSize, TextLayerOverride, TextOverrides,
 };
+pub use brand::{brand_asset_by_source, brand_logo_for_make, png_header_dimensions, BrandLogoAsset, BRAND_LOGO_ASSETS};
 pub use template::{
-    parse_color, AutoFitSpec, BackdropLayer, CanvasSpec, ExprValue, FontSpec, LayerSpec,
-    MissingPolicy, OffsetExpr, ParamSpec, PhotoLayer, RectExpr, Template, TemplateError, TextLayer,
-    SCHEMA_V1,
+    parse_color, AutoFitSpec, BackdropLayer, CanvasSpec, ExprValue, FontSpec, ImageLayer, LayerSpec,
+    MissingPolicy, OffsetExpr, ParamSpec, PhotoLayer, RectExpr, ShapeLayer, Template, TemplateError, TextLayer,
+    SCHEMA_V1, SCHEMA_V2,
 };
 pub use variables::{resolve_text, variable_value, ResolvedText, SUPPORTED_VARIABLES};
 
-pub const BUILTIN_IDS: [&str; 3] = ["blur-frame", "white-paper", "cinema-black"];
+pub const BUILTIN_IDS: [&str; 5] = ["blur-frame", "white-paper", "cinema-black", "mat-card", "film-line"];
 
 const BLUR_FRAME_JSON: &str = include_str!("../../../templates/blur-frame/template.json");
 const WHITE_PAPER_JSON: &str = include_str!("../../../templates/white-paper/template.json");
 const CINEMA_BLACK_JSON: &str = include_str!("../../../templates/cinema-black/template.json");
+const MAT_CARD_JSON: &str = include_str!("../../../templates/mat-card/template.json");
+const FILM_LINE_JSON: &str = include_str!("../../../templates/film-line/template.json");
 
 /// Built-in templates, parsed and validated from the same JSON that is packed
 /// into `templates/*.msframe`.
@@ -38,6 +42,8 @@ pub fn builtin_templates() -> Vec<Template> {
         ("blur-frame", BLUR_FRAME_JSON),
         ("white-paper", WHITE_PAPER_JSON),
         ("cinema-black", CINEMA_BLACK_JSON),
+        ("mat-card", MAT_CARD_JSON),
+        ("film-line", FILM_LINE_JSON),
     ]
     .into_iter()
     .map(|(id, src)| {
@@ -51,6 +57,8 @@ pub fn builtin_template(id: &str) -> Option<Template> {
         "blur-frame" => BLUR_FRAME_JSON,
         "white-paper" => WHITE_PAPER_JSON,
         "cinema-black" => CINEMA_BLACK_JSON,
+        "mat-card" => MAT_CARD_JSON,
+        "film-line" => FILM_LINE_JSON,
         _ => return None,
     };
     Some(Template::from_json_str(src).expect("built-in template must be valid"))
@@ -76,6 +84,9 @@ mod tests {
             composition: Composition::default(),
             preview: true,
             max_dimension: None,
+            text_layers: Default::default(),
+            brand_logo: None,
+            custom_logo: None,
         }
     }
 
@@ -105,7 +116,7 @@ mod tests {
     #[test]
     fn builtins_parse() {
         let list = builtin_templates();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 5);
         assert_eq!(list[0].id, "blur-frame");
     }
 
@@ -254,7 +265,7 @@ mod tests {
     fn invalid_custom_template_rejected() {
         let bad = r##"{"schema":"margins.frame/99","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"p","type":"photo","frame":{"x":0,"y":0,"w":10,"h":10},"fit":"natural"}]}"##;
         assert!(Template::from_json_str(bad).is_err());
-        let unknown_layer = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"s","type":"shape"}]}"##;
+        let unknown_layer = r##"{"schema":"margins.frame/1","id":"x","name":"X","canvas":{"background":"#000000","width":"100","height":"100"},"layers":[{"id":"s","type":"vector-path"}]}"##;
         let err = Template::from_json_str(unknown_layer).unwrap_err();
         assert!(matches!(err, TemplateError::UnsupportedLayer(_)));
     }

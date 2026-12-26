@@ -43,6 +43,9 @@ fn main() {
                 composition: Default::default(),
                 preview: true,
                 max_dimension: None,
+                text_layers: Default::default(),
+                brand_logo: None,
+                custom_logo: None,
             };
             let layout = solve_scene(&req).unwrap();
             let out = renderer.render(RenderInput {
@@ -53,6 +56,7 @@ fn main() {
                 target_height: th,
                 cover_bitmap: None,
                 preview: true,
+                image_bitmaps: None,
             }).unwrap();
             if i == 29 {
                 warm_rgba = out.rgba;

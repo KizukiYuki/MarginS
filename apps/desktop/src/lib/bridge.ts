@@ -123,6 +123,14 @@ export const bridge = {
 
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   revealFile: (file: string) => invoke<void>("reveal_file", { file }),
+
+  loadPresets: () => invoke<import("../types").RecipePreset[] | null>("load_state_file", { name: "presets" }),
+  savePresets: (value: import("../types").RecipePreset[]) =>
+    invoke<void>("save_state_file", { name: "presets", value }),
+  setCustomLogo: (path: string) =>
+    invoke<import("../types").CustomLogoInfo>("set_custom_logo", { path }),
+  clearCustomLogo: () => invoke<void>("clear_custom_logo"),
+  getCustomLogo: () => invoke<import("../types").CustomLogoInfo | null>("get_custom_logo"),
 };
 
 export type { ExportProgress };

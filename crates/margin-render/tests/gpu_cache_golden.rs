@@ -30,6 +30,9 @@ fn render_once(renderer: &mut SceneRenderer, template_id: &str, radius: f64, tex
         composition: Composition::default(),
         preview: false,
         max_dimension: None,
+        text_layers: Default::default(),
+        brand_logo: None,
+        custom_logo: None,
     };
     let layout = solve_scene(&req).unwrap();
     let (tw, th) = (960u32, 720u32);
@@ -41,6 +44,7 @@ fn render_once(renderer: &mut SceneRenderer, template_id: &str, radius: f64, tex
         target_height: th,
         cover_bitmap: None,
         preview: true,
+        image_bitmaps: None,
     }).unwrap();
     out.rgba
 }

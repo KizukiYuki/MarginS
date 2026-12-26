@@ -57,9 +57,12 @@
 - 每帧顺序：
   1. **背景**：目标纹理 `LoadOp::Clear(模板背景色)`。
   2. **模糊背景**（若有）：创建 A/B/C 三张长边约 1600 px（预览 ≤1024 px）的代理纹理；先将源图以 `cover_transform(zoom=overscan=1.12)` 画入代理 A（透明 PNG 先与模板背景合成，使用 alpha 混合）；再做水平高斯（A→B）与垂直高斯（B→C）两遍可分离卷积，采样器 `ClampToEdge` + overscan 避免边缘透明/发黑晕边；将代理 C 放大绘制到目标；叠加 `dimColor × dim` 的纯色层。
-  3. **照片层**：`natural` 层直接以完整源图绘制到 `frame`；cover 层在导出时由 CPU 按 `CoverTransform` 用 Lanczos3 裁切缩放到槽尺寸后 1:1 上传绘制，在预览时直接用代理纹理 + UV 裁切绘制。透明 PNG 与背景自然合成。
-  4. **文字层**：按布局顺序绘制 Swash RGBA 位图，纹理尺寸与目标像素 1:1。
-  5. **读回**：`copy_texture_to_buffer`（256 字节行对齐）→ `map_async` → 去掉行填充 → RGBA 缓冲。
+  3. **主目标按 `layout.layers` 数组顺序合成**（z 顺序完全由模板图层数组顺序决定；无 SDF 需求的照片层走原 `tex_pipeline` 直绘路径保持像素零回归）：
+     - **照片层**：`natural` 直接绘制；存在 `cover` 时预览用四角 UV（`quad_vertices_uv_corners`）采样源代理纹理，导出用 `render_photo_crop_pixels` 预生成 `cover_bitmap` 后 1:1 绘制。`cornerRadius > 0` 或 `strokeWidth > 0` 时改用 `fs_photo_sdf` 着色器（SDF 圆角 + 内描边，1px 目标像素抗锯齿宽度）。
+     - **贴图层（`image`）**：`image_pipeline`（`fs_image`）绘制，`fit=contain/cover` 计算居中目标矩形或 UV 裁切；`tint` 开启时片元以 `alpha × opacity` 输出纯色（alpha 乘色），`"auto"` 在 `solve_scene` 中解析为随画布底色的近黑/近白。内置 Logo 来自 `margin-render` 编译期嵌入的 PNG 字节并缓存解码，包内 `assets/` 与自定义水印位图由调用方经 `RenderInput.image_bitmaps` 传入；`GpuRenderer.image_cache` 按 `source` 键与像素指纹复用 GPU 纹理。
+     - **形状层（`shape`）**：`shape_sdf_pipeline`（`fs_shape_sdf`）使用 uniform-only 绑定，SDF 圆角矩形/线条纯色填充，`color.a × opacity` 与非预乘混合保证透明圆角边缘正确。
+     - **文字层**：Swash RGBA 位图按 `id` 映射回对应图层位置绘制，支持同场景多个 `text` 层各自样式独立栅格化。
+  4. **读回**：`copy_texture_to_buffer`（256 字节行对齐）→ `map_async` → 去掉行填充 → RGBA 缓冲。
 - 代理尺寸与模糊半径：`σ_proxy = blurRadius × proxyWidth / layout.canvas.width`；半径为 `ceil(3σ)`。模糊参数通过两个独立 uniform buffer（H/V）提供，避免同一提交内写入覆盖。
 
 
@@ -96,11 +99,11 @@
 
 因此预览链路正式切换为 PNG 无损编码：既降低帧内耗时与 p95，又消除署名文字 JPEG 振铃伪影；载荷为约 1.3–3 MB 原始二进制包（不经 JSON/Base64），WebView2 本地解码。生产 `bench_preview`（默认未设环境变量时仍编码 JPEG 以便对照 P0 历史口径；应用 `preview.rs` 走 PNG）与 B7 数据均保留可复测。
 
-### M3 关键基准收口记录（2026-12-25，release）
+### M3 关键基准收口记录（2026-12-26 复测，release，RTX 5060 Laptop）
 
-- 预览缓存版 `bench_preview`（JPEG q90 口径）：p50 **12.0 ms**（目标 ≤12 ms），GPU 阶段 p50 **3.0 ms**（目标 ≤6 ms），热缓存与全新渲染器最大像素差 ≤ 1/255；`MARGINS_GPU_WARP=1` WARP 冒烟通过。
-- 切换应用预览为 PNG 无损后，`preview.rs` 帧内编码段耗时进一步下降（B7 对照 p50 8.7 ms / p95 17.7 ms）。
-- 12×24MP 模糊框批量导出流水线基准：12/12 成功，总耗时 **5304 ms**，平均 **442 ms/张**（目标 ≤600 ms/张），文件名顺序与列表一致且同名不覆盖。
+- 默认生产口径 `bench_preview`（100 帧、42MP 输入 `7952×4473`、默认 PNG 无损路径；`MARGINS_BENCH_ENCODE=jpeg` 可切回 JPEG q90 对照）：帧总耗时 **p50 7.8 ms / mean 9.2 ms**（目标 ≤12 ms），GPU 阶段 p50 约 2.0–3.1 ms；热缓存与全新渲染器最大像素差 ≤ 1/255。
+- 12×24MP 模糊框批量导出两段重叠流水线：12/12 成功，平均 **513–535 ms/张**（目标 ≤600 ms/张）；测试内 Win32 `GetProcessMemoryInfo` + 15 ms 采样实测**流水线运行期峰值工作集约 857–863 MB**（目标 ≤1.2 GB），预算断言已固化在 `perf_tests` 中。取消延迟基准（第 0.7 s 触发 `cancel`）实测 **123–244 ms**（目标 ≤300 ms），未派发项全部记 `skipped`。
+- `MARGINS_GPU_WARP=1` WARP 软件适配器冒烟测试（`synthetic_golden`、`crop_golden`、`gpu_cache_golden` 单线程）全部通过；M4 图层 SDF/tint 像素黄金测试（`m4_layers_golden`）在 DX12 硬件与 WARP 下均通过。
 
 ## 6. 导入与内存策略
 
@@ -110,13 +113,10 @@
 - **HEIC 输入（D3）**：`margin-media/src/heic.rs` 在 Windows 使用系统 WIC（`IWICImagingFactory` → 解码器 → 帧 → `32bppRGBA` 格式转换器 → `CopyPixels`）解码像素并读取 WIC ICC profile；`ImageFormat::Heic` 通过 `ftyp` major brand（`heic/heix/hevc/hevx/mif1/msf1`）识别，`read_exif_metadata`（kamadak-exif 支持 ISO-BMFF/HEIF）提取 EXIF 与 Orientation，随后与 JPEG/PNG 共用 ICC→sRGB 和转正管线。若解码器缺失（如 `0x88982F07`/`0x88982F50`）返回包含 Microsoft Store「HEIF 图像扩展」与「HEVC 视频扩展」安装步骤的中文引导文案。本机测试通过 WIC 编码器真实生成 HEIC 后再由我们的解码器读取，64×48 像素尺寸验证通过。
 - **缩略图磁盘缓存（B6）**：导入时为每张图生成 480 px JPEG 缩略图并写入 `%APPDATA%\com.margins.desktop\cache\thumbs\<path+mtime 哈希>.jpg`（哈希随 mtime 改变，原图被覆盖后不串图），超出 200 MB 按文件 mtime 从最旧开始清理。`PhotoInfo.thumbnail_path` 记录缓存路径，`PhotoStore::PhotoEntry` 只存元数据、不再常驻缩略图字节。前端 `<img loading="lazy">` 使用 `http://margins-thumb.localhost/<文件名>` 自定义 URI scheme 由 WebView2 原生加载；协议处理器校验文件名必须是 **32 位十六进制 + `.jpg`（总长 36 字符）**，只拼接 `thumb_cache_dir` 目录读取，绝不接受路径分隔符或任意磁盘路径，作用域比通用文件访问更小。`get_thumbnail` 保留为缓存文件被 LRU 清理时的按需重生成回退。
 - 剪贴板互通（`clipboard.rs`）：`copy_photo_to_clipboard` 在阻塞线程用独立渲染器按当前场景渲染长边 ≤ 2560 的成品并与背景色合成不透明 RGBA 后写入系统剪贴板；`read_clipboard_image` 把剪贴板图像编码为 `%APPDATA%\com.margins.desktop\temp\paste-<id>.png` 后复用 `import_blocking` 纳入按路径索引的照片体系，移除照片、启动及退出时清理对应临时文件。
-- **导出流水线（B3）**：非目标体积导出采用三段有界流水线（所有 `std::sync::mpsc::sync_channel` 容量均为 2，限制峰值像素缓冲 ≤ 约 6 份 24MP 图）：
-  1. 生产者线程按列表顺序解码原图（JPEG 走完整解码保持导出像素精度）、按 GPU 上限和 `maxDimension`/`maxWidth` 求解场景、做 cover/旋转裁切（检查取消点）；
-  2. 专用 GPU 线程独占导出 `SceneRenderer` 串行渲染 RGBA（严格单线程，避免 wgpu 设备争抢），损坏项作为失败消息在同一 FIFO 通道透传以保留顺序；
-  3. 主线程按 FIFO 顺序接收 RGBA，依次 JPEG/PNG/WebP 编码、EXIF 注入（固定 `Orientation=1`，不含 GPS）、`resolve_export_base` 命名与 `write_export_atomic` 原子写入，并发出逐项 `export-progress` 事件。所有输出文件名严格按列表顺序分配且互不覆盖。
-  取消时主线程在编码前和写盘前检查 `cancel` 并立即 drop 接收端 channel，生产者与 GPU 线程解除阻塞并在当前帧结束后退出；未处理项统一记 `skipped` 并在 summary 中保持原列表顺序。`target_bytes`（JPEG/WebP 目标体积）因需要多次渲染编码重试保留原串行精确循环。
+- **导出流水线（B3 两段重叠 + 有界内存治理）**：非目标体积导出由 1 个后台 `prepare_item_cpu` 解码/求解/裁切前段线程，通过**容量 1** 的 `sync_channel` 与主线程衔接；主线程独占 `SceneRenderer` 依次执行 **GPU 渲染 → 立即释放源 RGBA 与 cover 缓冲 → 编码 → EXIF 注入（固定 `Orientation=1`，不含 GPS）→ `write_export_atomic`**，因此文件名严格按列表顺序分配且绝不并发撞名，无需重排缓冲队列。每完成 4 项在 Windows 调用一次 `SetProcessWorkingSetSize` 回收闲置页（摊薄换页成本），避免 wgpu 上传 staging/readback 缓存的闲置页在 Windows 惰性裁剪下堆叠到 1.6 GB 以上。实测运行峰值工作集稳定在 ~0.86 GB。
+  取消时主线程在循环入口、渲染后、编码/写盘前检查 `cancel` 并立即 drop `prep_rx` 唤醒阻塞的 `send`，`std::thread::scope` 退出前汇合前段线程；未派发项统一补记 `skipped` 并保持原列表顺序。`target_bytes` 模式保留原串行精确重试。`dirStrategy = "photoSubdir"` 时输出目录解析为「每张源图父目录 + 消毒后的 `subdirName`（默认 `framed`）」并自动创建，绝不写回覆盖原图。
 - **导出载荷去重（B5）**：Tauri 命令接收 `WireExportRequest { template: Option<Template>, items: [{ path, scene(无 template) }] }`，顶层只传一份 `template`；`WireExportRequest::resolve()` 在后台启动前把顶层模板补入每个场景 JSON 并解析为内部强类型 `ExportRequest`，N 张导出不再序列化 N 份模板。重试失败项沿用上次请求保存的顶层模板快照。
-- **输出格式与编码**：`encode_export_with_quality` 支持 JPEG（4:4:4，质量参数化）、PNG（无损 + sRGB chunk）与有损 WebP（`image-webp` 纯 Rust VP8 有损编码，`ColorType::Rgba8`）。WebP EXIF 通过 `inject_webp_exif` 写入 RIFF `EXIF` chunk（必要时前置 `VP8X` 并置 EXIF 标志、更新 RIFF 长度、奇数字节补齐）。
+- **输出格式与编码（含 B8 色彩保真）**：`encode_export_with_quality` 支持 JPEG（4:4:4，质量参数化，注入 lcms2 `Profile::new_srgb().icc()` 生成的 `ICC_PROFILE\0` APP2 段）、PNG（无损，保留 `sRGB` chunk 并写入 zlib 压缩的标准 `iCCP` chunk）与有损 WebP（`image-webp` 纯 Rust VP8 有损编码）。sRGB profile 字节经 `OnceLock` 全局缓存。`PhotoInfo.sourceBitDepth` 对 16-bit PNG 标记 `16` 并在 `warnings` 附加「16-bit 源图当前按 8-bit 处理」提示，前端照片面板展示。WebP EXIF 通过 `inject_webp_exif` 写入 RIFF `EXIF` chunk。
 - 峰值内存的主要来源是单张 42MP 照片（RGBA 约 142 MB）+ CPU cover 缩放副本 + wgpu 纹理与读回缓冲。
 
 ## 7. 导出原子写入
@@ -140,10 +140,12 @@
 - 滑块拖动通过 `dragBefore` 在首次变化时记录浅拷贝字段表，`commitInteraction` 对比首尾净差异合并为一条 entry；文本/署名/颜色/相机别名在 500 ms 内通过 `coalesceBase` 更新同一条 entry 的 `after`。
 - 每条 entry 带中文标签（如“调整边框留白”“移动取景构图”），顶栏撤销/重做按钮 Tooltip 展示对应动作名称，执行后短暂显示“已撤销：xxx”提示。上限 60 步。
 
-## 9. 模板格式与安全
+## 9. 模板格式与安全（schema v1 / v2）
 
-- 详细规范见规划文档第 5 节与 `templates/*/template.json`。
-- `margin-io::load_msframe` 对 ZIP 逐条目校验名称与声明大小，限制条目数/包体/解压总量，拒绝路径穿越、绝对路径、盘符与可执行扩展名；`template.json` 解析后执行 `validate_template_deep`：在横图/竖图/方图/宽图上分别以 preview/export 两种策略试算，确保变量均已定义、无循环、有几何有效解。
+- 详细规范见 `docs/模板格式.md` 与 `templates/*/template.json`。内置模板共 5 款：原 3 款（`margins.frame/1`）+ `mat-card`、`film-line`（`margins.frame/2`）。
+- 含 `image` 或 `shape` 图层时模板必须声明 `schema: "margins.frame/2"`；`Template::from_value` 预检未知图层类型返回 `TemplateError::UnsupportedLayer`（友好提示升级应用），旧应用读 v2 报不支持 schema。`image.source` 只允许 `assets/<file>.png|jpg|jpeg` 或 `builtin-logo:<key>`，禁止外部路径或 URL。
+- `margin-io::load_msframe` 对 ZIP 逐条目校验名称与声明大小（包体 ≤16 MB、条目 ≤48、解压总量 ≤32 MB、`assets/` 仅平铺 PNG/JPEG、单张 ≤10 MB 且头校验单边 ≤4096 px、总像素预算 ≤64 MP、魔数与扩展名双重匹配、拒绝 SVG/脚本），并检查所有 `image` 引用的 `assets/...` 均真实在包内；`template.json` 解析后执行 `validate_template_deep` 试算。用户模板重打包（另存/重命名/导入）使用 `pack_msframe_with_assets` 保留全部 `assets`。
+- 运行时贴图像素解析在 Tauri `image_assets.rs`：包内 `assets/...` 从 `.msframe` 读取并经 `margin_media::decode_bytes` 解码（按模板与包 mtime 缓存于预览 worker），与自定义水印位图合成 `image_bitmaps` 传入 `RenderInput`；自定义水印由 `set_custom_logo` 命令读入用户图片、缩至长边 ≤1024、剥离 EXIF 后原子写为 `data_dir/assets/custom-logo.png`（mtime 缓存），设置页可换可删。
 - 渲染器不执行任何脚本；表达式解析器不提供条件、字符串、赋值或外部访问。
 
 ## 10. 前端外观与主题
@@ -156,7 +158,17 @@
 
 ## 11. 持久化队列与关闭流程
 
-- `src/lib/persistence.ts` 是设置/会话的唯一写入通道：settings 约 300 ms、session 约 600 ms 防抖，每次写入前从 store 取最新状态构造载荷（settings v3 / session v2），同一文件串行写入并保留最新待写状态；失败会通知界面 Toast，`flushPersistence()` 取消防抖并立即落盘且返回失败信息。
-- `settings.json` v1/v2 自动无损迁移到 v3：补齐导出尺寸模式（默认 `original`）、平台预设 ID、自定义长边、目标体积、JPEG 质量（默认 95）、命名规则（默认 `原名_模板名`），不改变老用户既有导出结果；`session.json` 仅在恢复开关开启时保存/恢复照片路径、当前照片与逐张构图，关闭时写空并在启动时清除旧照片路径。
+- `src/lib/persistence.ts` 是设置/会话的唯一写入通道：settings 约 300 ms、session 约 600 ms 防抖，每次写入前从 store 取最新状态构造载荷（settings v5 / session v3），同一文件串行写入并保留最新待写状态；失败会通知界面 Toast，`flushPersistence()` 取消防抖并立即落盘且返回失败信息。
+- `settings.json` 当前为 **v5**：v1–v3 补齐导出尺寸/质量/命名等 D1 字段并令 `onboardingVersion = 1`（老用户升级不弹新手引导）；v4 引入 `onboardingVersion`/`onboardingDismissed`（默认 `0`/`false`）与 `shortcuts`（只存用户差量，`null` 表示主动清空，经 `sanitizeShortcutOverrides` 白名单/黑名单/冲突清洗）；v5 追加 Logo 配置与导出目录策略字段。`normalizeSettings` 对 `null`（全新）返回 `onboardingVersion = 0` 以便自动启动阶段 A 引导。`session.json` 为 **v3**，增加 `photoOverrides`（按 `path → layerId` 的单张文字覆盖与单张相机显示名覆盖）和 `flaggedPaths`（星标收藏），仅在恢复开关开启时持久化照片路径/构图/覆盖/星标；多选集合 `selectedPaths` 仅驻留内存且不进撤销栈。
+- 用户配方存于 `presets.json`（`load_state_file`/`save_state_file` 白名单名称 `presets`），与内置两个不可删除配方合并；`RecipePreset.template` 内嵌完整模板快照，应用配方走单次 `commitPatch`（label `切换配方：xxx`）。
 - `src/lib/closeGuard.ts` 通过 `onCloseRequested` 拦截原生关闭：未完成初始化时不拦截；先 flush 再按 `confirmOnClose`/导出状态决定弹确认框或直接退出；确认后若正在导出先调用 `cancelExport` 稍候再 `destroy()`（单例 `closing` 防重复触发）。
 - 关闭当前/全部图片只移除会话引用，调用 `forgetPhoto` 释放后端缓存、回收 Object URL、作废在途预览并立即保存会话，绝不触碰原文件。
+
+## 12. 前端 Store 分片、类型契约与快捷键/引导架构（M2.6 / C1–C3）
+
+- **Store 拆分与索引（C1）**：`useAppStore.ts` 保留组合后的唯一 Zustand store 与导出纯辅助函数，动作实现拆分为 `src/store/slices/` 下 `editorSlice.ts`、`historySlice.ts`、`photosSlice.ts`、`previewSlice.ts`、`exportSlice.ts`、`templateSlice.ts`、`settingsSlice.ts`，共享 `commitPatch` / `livePatch` / `coalescePatch` / `pushStandaloneHistory` 等通过 `SliceDeps` 注入，外部组件 import 路径与行为不变。`photos` 数组在 store 写入点同步维护 `photosByPath` / `photoOrder` 索引，`src/store/selectors.ts` 提供 WeakMap 缓存引用稳定的 `selectOrderedPhotos` 与 O(1) `selectPhotoByPath`。
+- **历史 Patch 纯核心**：`src/store/historyCore.ts` 存放纯函数 `captureEditorSnapshot`、`buildHistoryEntry`、`applyHistoryEntry`、`shouldStartCoalescePush`、`mergePastEntry`（60 步截断）与 `inferHistoryLabel`，供 store 闭包辅助函数与 D8 批量操作共用；文字覆盖合成抽为纯函数 `src/lib/sceneOverrides.ts::composeSceneTextOverrides`（多文字按 `layerId` 映射、单张 `photoOverrides` 最后合并，单文字且无覆盖时不输出 `textLayers` 字段保持旧请求字节结构）。
+- **类型契约自动生成（C2）**：`margin-domain` 的模板、场景与元数据 DTO 派生 `ts_rs::TS`（`Option` 容器标注 `#[ts(optional_fields = nullable)]` 同时保留 `?` 与 `| null`），`cargo test -p margin-domain --test export_bindings`（或 `npm run generate:types`）将全部依赖导出到 `apps/desktop/src/types/generated/*.ts`。`types.ts` 直接 re-export 这些生成类型，并用 `Extract<GeneratedLayerSpec, { type: "..." }>` 与 `Extract<GeneratedResolvedLayer, { kind: "..." }>` 派生图层成员类型，保证字段名、serde 标签与可空性来自 Rust 单一事实源（前端仅保留输入侧少量可选便利别名与 UI 类型）。
+- **测试基座（C3）**：`vite.config.ts` 配置 `@vitest/coverage-v8`，对 `previewScheduler`、`persistence`、`closeGuard`、`workflow`（D8 槽位单边裁切损失与范围解析纯函数）、`sceneOverrides`、`historyCore`、`cropGeometry`、`shortcuts`、`coachMarks` 强制 **行与语句覆盖率 ≥80%** 阈值，`npm run test:coverage` 作为发布前必跑脚本（当前整体行覆盖率约 91.9%）。
+- **统一快捷键注册表（D12）**：`src/lib/shortcuts.ts` 纯函数模块定义 `SHORTCUT_DEFS`（含默认主键/副键/兼容键、`scope`（`global`/`canvas`/`crop`）、`fixed` 固定交互键）、`normalizeChordFromEvent`、`validateShortcutChord`（黑名单 `Ctrl+R`/`F5`/`Alt+F4`/`F12`/`Ctrl+Shift+I`/裸 `Enter`/`Escape`、全局动作禁裸键、冲突检测）、`swapShortcutBindings` 与 `resolveShortcut`。`App.tsx` 单一 window 监听分发动作并处理固定 `Enter`/`Esc`（模态打开时让位给 Radix）；`CropOverlay` 不再重复监听全局 Esc/Enter；快捷键录制组件 `ShortcutsSection.tsx` 在 `window` capture 阶段 `preventDefault + stopImmediatePropagation` 阻断 `keydown`/`keyup`，保证录制 `Esc` 只退出录制而不关闭 `SettingsDialog`。`useShortcutLabel` hook 使顶栏 tooltip、裁切按钮和引导 `<kbd>` 实时跟随覆盖表。
+- **Lightroom 式引导（D11）**：`src/lib/coachMarks.ts` 提供纯函数 `computeCoachPlacement`（主轴空间判断翻边 + 安全边距 12px 夹取 + 箭头指向锚点中心）、`shouldAutoStartOnboarding` 与 `resolveOnboardingClose`（区分手动查看与自动模式、勾选立即持久化、完成写版本 1）。`CoachMarks.tsx` 为非模态悬浮卡，锚点仅使用 `data-tour` 属性或 `previewHeader.layout` 首个可见文字层 `bounds` 映射屏幕矩形（与画布 `img` 实测矩形一致），锚点未挂载时 rAF 重试至多约 850ms 后跳步，不自动聚焦抢键盘；`Esc` 在 window capture 阶段拦截只关卡片，任何模态弹窗打开时自动隐藏挂起、关闭后恢复。

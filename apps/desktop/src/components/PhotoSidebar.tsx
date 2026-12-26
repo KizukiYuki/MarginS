@@ -1,9 +1,10 @@
-import { AlertTriangle, Crop, FolderPlus, ImagePlus, Loader2, SlidersHorizontal, X } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Brush, Crop, FolderPlus, ImagePlus, Loader2, SlidersHorizontal, Star, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { pickFolder, pickPhotos } from "../lib/dialogs";
+import { computeMaxSideCropLoss, slotRatioFromVars } from "../lib/workflow";
 import { filterPhotosForScope, useAppStore } from "../store/useAppStore";
 import { isDefaultCropComposition } from "../lib/cropGeometry";
-import type { PhotoFilter } from "../types";
+import type { PhotoFilter, PhotoInfo } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
 import { Tooltip } from "./ui";
 
@@ -12,27 +13,83 @@ const FILTER_OPTIONS: { value: PhotoFilter; label: string }[] = [
   { value: "landscape", label: "仅横图" },
   { value: "portrait", label: "仅竖图" },
   { value: "noExif", label: "缺少 EXIF" },
-  { value: "custom", label: "已调整构图" },
+  { value: "custom", label: "已自定义文字或构图" },
+  { value: "flagged", label: "已星标收藏" },
 ];
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  path: string;
+}
 
 export default function PhotoSidebar() {
   const photos = useAppStore((s) => s.photos);
   const activePath = useAppStore((s) => s.activePath);
+  const selectedPaths = useAppStore((s) => s.selectedPaths);
   const thumbUrls = useAppStore((s) => s.thumbUrls);
   const compositions = useAppStore((s) => s.compositions);
   const photoFilter = useAppStore((s) => s.photoFilter);
   const setPhotoFilter = useAppStore((s) => s.setPhotoFilter);
+  const flaggedPaths = useAppStore((s) => s.flaggedPaths);
+  const photoOverrides = useAppStore((s) => s.photoOverrides);
+  const fontFallbackByPath = useAppStore((s) => s.fontFallbackByPath);
+  const layout = useAppStore((s) => (s.previewPhotoPath === s.activePath ? s.previewHeader?.layout ?? null : null));
+  const template = useAppStore((s) => s.template);
   const exportRunning = useAppStore((s) => s.exportRunning);
-  const setActivePhoto = useAppStore((s) => s.setActivePhoto);
+  const selectPhotoClick = useAppStore((s) => s.selectPhotoClick);
   const removePhoto = useAppStore((s) => s.removePhoto);
   const closeActivePhoto = useAppStore((s) => s.closeActivePhoto);
   const closeAllPhotos = useAppStore((s) => s.closeAllPhotos);
   const importPaths = useAppStore((s) => s.importPaths);
   const importing = useAppStore((s) => s.importing);
+  const togglePhotoFlag = useAppStore((s) => s.togglePhotoFlag);
+  const selectAllPhotos = useAppStore((s) => s.selectAllPhotos);
+  const clearSelection = useAppStore((s) => s.clearSelection);
+  const applyCompositionBatch = useAppStore((s) => s.applyCompositionBatch);
+  const resetCompositionBatch = useAppStore((s) => s.resetCompositionBatch);
+  const clearPhotoOverrides = useAppStore((s) => s.clearPhotoOverrides);
+
   const [confirmAll, setConfirmAll] = useState(false);
   const [closingAll, setClosingAll] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
 
-  const filtered = filterPhotosForScope(photos, photoFilter, compositions);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+      }
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [ctxMenu]);
+
+  const filtered = filterPhotosForScope(photos, photoFilter, compositions, { flaggedPaths, photoOverrides });
+  const isCoverTemplate = template ? template.layers.some((l) => l.type === "photo" && l.fit === "cover") : false;
+  const slotRatio = slotRatioFromVars(template?.vars as Record<string, unknown> | undefined, 2.35);
+
+  const cropWarningFor = (photo: PhotoInfo): number => {
+    if (!isCoverTemplate) return 0;
+    if (layout && photo.path === activePath) {
+      const pl = layout.layers.find((l) => l.kind === "photo");
+      if (pl && pl.kind === "photo" && pl.cover) {
+        const cov = pl.cover;
+        if (!cov.quadSrc && cov.srcW > 0 && cov.srcH > 0) {
+          const totalW = Math.max(0, 1 - cov.srcW / photo.width);
+          const totalH = Math.max(0, 1 - cov.srcH / photo.height);
+          return Math.max(totalW, totalH) / 2;
+        }
+      }
+    }
+    return computeMaxSideCropLoss(photo.width, photo.height, slotRatio);
+  };
 
   const addPhotos = async () => {
     const paths = await pickPhotos();
@@ -56,7 +113,7 @@ export default function PhotoSidebar() {
 
   return (
     <aside className="flex w-[208px] shrink-0 flex-col border-r border-line bg-surface-app">
-      <div className="border-b border-line px-4 pb-4 pt-5">
+      <div className="border-b border-line px-4 pb-3 pt-5">
         <div className="flex items-center justify-between">
           <span className="section-label">照片集 · {photos.length}</span>
           <button
@@ -90,6 +147,37 @@ export default function PhotoSidebar() {
             </button>
           </div>
         ) : null}
+        {selectedPaths.length > 0 ? (
+          <div className="mt-2.5 space-y-2 border border-line bg-surface-panel px-2.5 py-2">
+            <div className="flex items-center justify-between text-ui-caption text-content-secondary">
+              <span>已选 {selectedPaths.length} 张</span>
+              <span className="flex gap-2 text-ui-micro">
+                <button type="button" className="underline underline-offset-2" onClick={selectAllPhotos}>全选</button>
+                <button type="button" className="underline underline-offset-2" onClick={clearSelection}>单选</button>
+              </span>
+            </div>
+            {selectedPaths.length > 1 ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1 min-h-[26px] px-1.5 py-0.5 text-[11px]"
+                  onClick={() => applyCompositionBatch("selected")}
+                  title="把当前照片的取景缩放与位置应用到所有选中照片"
+                >
+                  取景应用到选中
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost min-h-[26px] px-1.5 py-0.5 text-[11px]"
+                  onClick={() => resetCompositionBatch("selected")}
+                  title="重置选中照片的构图"
+                >
+                  重置
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="panel-scroll px-3 py-3">
@@ -100,23 +188,70 @@ export default function PhotoSidebar() {
         ) : (
           filtered.map((photo) => {
             const active = photo.path === activePath;
+            const selected = selectedPaths.includes(photo.path);
             const thumb = thumbUrls[photo.path];
             const missingExif = !photo.metadata.hasExif;
             const comp = compositions[photo.path];
             const customComp = !isDefaultCropComposition(comp);
+            const hasOverride = Boolean(photoOverrides[photo.path]);
+            const fontFallback = Boolean(fontFallbackByPath[photo.path]);
+            const flagged = flaggedPaths.includes(photo.path);
+            const sideLoss = cropWarningFor(photo);
+            const cropWarn = isCoverTemplate && sideLoss > 0.25;
             const seq = photos.findIndex((p) => p.path === photo.path) + 1;
+            const badges: React.ReactNode[] = [];
+            if (missingExif) {
+              badges.push(
+                <span key="exif" className="flex h-5 w-5 items-center justify-center border border-warning-border bg-warning-soft text-warning" title="未检测到 EXIF 相机信息">
+                  <AlertTriangle size={11} />
+                </span>,
+              );
+            }
+            if (cropWarn) {
+              badges.push(
+                <span key="cropwarn" className="flex h-5 w-5 items-center justify-center border border-warning-border bg-warning-soft text-warning" title={`槽位填充裁切较多（单边约裁掉 ${Math.round(sideLoss * 100)}%）`}>
+                  <Crop size={11} />
+                </span>,
+              );
+            }
+            if (hasOverride || customComp) {
+              badges.push(
+                <span key="custom" className="flex h-5 w-5 items-center justify-center border border-line bg-surface-app/95 text-accent-text" title={hasOverride ? "有单张专属文字或相机名覆盖 / 自定义构图" : "已自定义取景构图"}>
+                  {hasOverride ? <Brush size={11} /> : <Crop size={11} />}
+                </span>,
+              );
+            }
+            if (fontFallback) {
+              badges.push(
+                <span key="font" className="flex h-5 w-5 items-center justify-center border border-warning-border bg-warning-soft text-warning" title="预览文字使用了回退字体">
+                  <span className="font-mono text-[10px]">Aa</span>
+                </span>,
+              );
+            }
+
             return (
               <div
                 key={photo.path}
                 role="button"
                 tabIndex={0}
-                onClick={() => setActivePhoto(photo.path)}
+                aria-selected={selected}
+                onClick={(e) => selectPhotoClick(photo.path, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey })}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!selected) selectPhotoClick(photo.path);
+                  setCtxMenu({ x: e.clientX, y: e.clientY, path: photo.path });
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") setActivePhoto(photo.path);
+                  if (e.key === "Enter" || e.key === " ") selectPhotoClick(photo.path);
                 }}
                 className={`group mb-2 border transition-colors ${
-                  active ? "border-accent bg-surface-panel" : "border-line bg-surface-app hover:bg-surface-panel"
+                  active
+                    ? "border-accent bg-surface-panel"
+                    : selected
+                      ? "border-accent/50 bg-surface-panel/60"
+                      : "border-line bg-surface-app hover:bg-surface-panel"
                 }`}
+                data-photo-path={photo.path}
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-line/70 bg-surface-panel">
                   {thumb ? (
@@ -129,36 +264,37 @@ export default function PhotoSidebar() {
                   <span className="absolute bottom-1.5 left-1.5 bg-surface-app/90 px-1.5 py-0.5 font-mono text-[10px] text-content-secondary">
                     {String(seq).padStart(2, "0")}
                   </span>
-                  <div className="absolute left-1.5 top-1.5 flex gap-1">
-                    {missingExif ? (
-                      <span
-                        className="flex h-5 w-5 items-center justify-center border border-warning-border bg-warning-soft text-warning"
-                        title="未检测到 EXIF 相机信息"
-                      >
-                        <AlertTriangle size={11} />
-                      </span>
-                    ) : null}
-                    {customComp ? (
-                      <span
-                        className="flex h-5 w-5 items-center justify-center border border-line bg-surface-app/95 text-accent-text"
-                        title="已自定义取景构图"
-                      >
-                        <Crop size={11} />
-                      </span>
-                    ) : null}
+                  {badges.length > 0 ? (
+                    <div className="absolute left-1.5 top-1.5 flex gap-1">{badges.slice(0, 2)}</div>
+                  ) : null}
+                  <div className="absolute right-1.5 top-1.5 flex gap-1">
+                    <button
+                      type="button"
+                      aria-label={`收藏 ${photo.fileName}`}
+                      title={flagged ? "取消星标收藏" : "星标收藏此照片"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePhotoFlag(photo.path);
+                      }}
+                      className={`flex h-5 w-5 items-center justify-center border bg-surface-app/95 ${
+                        flagged ? "border-accent text-accent-text" : "border-line text-content-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      }`}
+                    >
+                      <Star size={11} fill={flagged ? "currentColor" : "none"} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`关闭 ${photo.fileName}`}
+                      title="关闭图片（不删除原文件）"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removePhoto(photo.path);
+                      }}
+                      className="flex h-5 w-5 items-center justify-center border border-line bg-surface-app/95 text-content-secondary opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <X size={11} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`关闭 ${photo.fileName}`}
-                    title="关闭图片（不删除原文件）"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removePhoto(photo.path);
-                    }}
-                    className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center border border-line bg-surface-app/95 text-content-secondary opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                  >
-                    <X size={11} />
-                  </button>
                 </div>
                 <div className="px-3 py-2.5">
                   <div className={`truncate text-ui-caption font-medium ${active ? "text-content-strong" : "text-content-secondary"}`} title={photo.fileName}>
@@ -176,6 +312,37 @@ export default function PhotoSidebar() {
           })
         )}
       </div>
+
+      {ctxMenu ? (
+        <div
+          className="fixed z-[120] w-56 border border-line-strong bg-surface-app py-1 text-ui-small text-content-primary"
+          style={{ left: Math.min(ctxMenu.x, window.innerWidth - 232), top: Math.min(ctxMenu.y, window.innerHeight - 240) }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          role="menu"
+          aria-label="照片批量操作菜单"
+        >
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { applyCompositionBatch("all"); setCtxMenu(null); }}>
+            将当前构图应用到全部照片
+          </button>
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { applyCompositionBatch("selected"); setCtxMenu(null); }}>
+            将当前构图应用到选中照片（{selectedPaths.length}）
+          </button>
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { resetCompositionBatch("selected"); setCtxMenu(null); }}>
+            重置选中照片构图
+          </button>
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { resetCompositionBatch("all"); setCtxMenu(null); }}>
+            重置全部照片构图
+          </button>
+          <div className="my-1 border-t border-line" />
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { togglePhotoFlag(ctxMenu.path); setCtxMenu(null); }}>
+            切换星标收藏
+          </button>
+          <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-surface-panel" onClick={() => { clearPhotoOverrides(ctxMenu.path); setCtxMenu(null); }}>
+            清除该张文字/名称覆盖
+          </button>
+        </div>
+      ) : null}
 
       <div className="flex items-center gap-2 border-t border-line p-3">
         <button type="button" className="btn-secondary min-h-[34px] flex-1 px-3 py-1.5 text-ui-caption" onClick={() => void addPhotos()} disabled={importing}>

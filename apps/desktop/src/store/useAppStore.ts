@@ -1,10 +1,23 @@
 import { create } from "zustand";
+import { withPhotoIndex } from "./selectors";
+import { createEditorSlice } from "./slices/editorSlice";
+import { createHistorySlice } from "./slices/historySlice";
+import { createPhotosSlice } from "./slices/photosSlice";
+import { createPreviewSlice } from "./slices/previewSlice";
+import { createExportSlice } from "./slices/exportSlice";
+import { createTemplateSlice } from "./slices/templateSlice";
+import { createSettingsSlice } from "./slices/settingsSlice";
+import type { SliceDeps } from "./slices/types";
+
 import { clampUiScale, normalizeUiFontScale } from "../lib/appearance";
 import { bridge, describeError } from "../lib/bridge";
 import { persistSessionNow, persistSettingsNow } from "../lib/persistence";
 import { nextZoomView } from "../lib/zoom";
 import { isDefaultCropComposition, normalizeCropComposition } from "../lib/cropGeometry";
 import { resetPreviewScheduler, schedulePreview } from "../lib/previewScheduler";
+import { sanitizeShortcutOverrides, validateShortcutChord, SHORTCUT_MAP, type ShortcutActionId } from "../lib/shortcuts";
+import { CURRENT_ONBOARDING_VERSION, resolveOnboardingClose } from "../lib/coachMarks";
+import { resolveExportScopePhotos } from "../lib/workflow";
 import {
   cameraKey,
   clampParam,
@@ -46,6 +59,12 @@ import type {
   ThemeMode,
   UiFontScale,
   GalleryOriginRect,
+  TextLayerOverride,
+  PhotoOverrideEntry,
+  CustomLogoInfo,
+  LogoStyleSettings,
+  ExportDirStrategy,
+  RecipePreset,
 } from "../types";
 
 export type PanelTab = "border" | "text" | "photo";
@@ -58,34 +77,18 @@ export interface CanvasView {
   panY: number;
 }
 
-const HISTORY_FIELD_KEYS = [
-  "templateId",
-  "template",
-  "params",
-  "barsUnlinked",
-  "textContent",
-  "textVisible",
-  "textFont",
-  "fontCustomized",
-  "textColor",
-  "colorCustomized",
-  "textOpacity",
-  "textAutoFit",
-  "textLetterSpacingEm",
-  "author",
-  "cameraAliases",
-] as const;
-
-type HistoryFieldKey = (typeof HISTORY_FIELD_KEYS)[number];
-type EditorFields = Pick<AppState, HistoryFieldKey>;
-type EditorSnapshot = EditorFields & { compositions: Record<string, Composition> };
-
-export interface HistoryEntry {
-  label: string;
-  before: Partial<EditorFields>;
-  after: Partial<EditorFields>;
-  compositionChanges?: Record<string, { before: Composition; after: Composition }>;
-}
+export type { HistoryEntry, EditorSnapshot } from "./historyCore";
+import {
+  applyHistoryEntry as applyHistoryEntryCore,
+  buildHistoryEntry as buildHistoryEntryCore,
+  captureEditorSnapshot as captureSnapshotCore,
+  inferHistoryLabel,
+  mergePastEntry,
+  shouldStartCoalescePush,
+  type EditorSnapshot,
+  type HistoryEntry,
+} from "./historyCore";
+import { composeSceneTextOverrides } from "../lib/sceneOverrides";
 
 export const EXPORT_PRESETS: Record<
   ExportPresetId,
@@ -119,8 +122,11 @@ export function filterPhotosForScope(
   photos: PhotoInfo[],
   filter: PhotoFilter,
   compositions: Record<string, Composition>,
+  extra?: { flaggedPaths?: string[]; photoOverrides?: Record<string, PhotoOverrideEntry> },
 ): PhotoInfo[] {
   switch (filter) {
+    case "flagged":
+      return photos.filter((p) => (extra?.flaggedPaths ?? []).includes(p.path));
     case "landscape":
       return photos.filter((p) => p.width > p.height);
     case "portrait":
@@ -128,7 +134,7 @@ export function filterPhotosForScope(
     case "noExif":
       return photos.filter((p) => !p.metadata.hasExif);
     case "custom":
-      return photos.filter((p) => !isDefaultCropComposition(compositions[p.path]));
+      return photos.filter((p) => !isDefaultCropComposition(compositions[p.path]) || Boolean(extra?.photoOverrides && Object.keys(extra.photoOverrides[p.path] ?? {}).length > 0));
     default:
       return photos;
   }
@@ -140,9 +146,11 @@ export function clampComposition(c: Partial<Composition> | null | undefined): Co
   return normalizeCropComposition(c);
 }
 
+export const SETTINGS_VERSION = 5;
+
 export function emptySettings(): PersistedSettings {
   return {
-    version: 3,
+    version: SETTINGS_VERSION,
     author: "",
     lastTemplateId: "",
     recentFontIds: [],
@@ -166,12 +174,27 @@ export function emptySettings(): PersistedSettings {
     uiScale: 1,
     uiFontScale: "standard",
     reduceMotion: false,
+    onboardingVersion: 0,
+    onboardingDismissed: false,
+    shortcuts: {},
+    brandLogoEnabled: false,
+    brandLogoPosition: "topLeft",
+    brandLogoSize: 0.032,
+    brandLogoOpacity: 0.85,
+    brandLogoTint: "auto",
+    customLogoEnabled: false,
+    customLogoPosition: "bottomRight",
+    customLogoSize: 0.035,
+    customLogoOpacity: 1,
+    customLogoTint: "none",
+    exportDirStrategy: "fixed",
+    exportSubdirName: "framed",
   };
 }
 
 export function normalizeSettings(raw: unknown): PersistedSettings {
   const base = emptySettings();
-  if (!raw || typeof raw !== "object") return base;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const r = raw as Partial<PersistedSettings> & Record<string, unknown>;
   const themeMode: ThemeMode =
     r.themeMode === "light" || r.themeMode === "dark" || r.themeMode === "system" ? r.themeMode : "system";
@@ -181,8 +204,36 @@ export function normalizeSettings(raw: unknown): PersistedSettings {
     typeof r.exportPresetId === "string" && r.exportPresetId in EXPORT_PRESETS ? (r.exportPresetId as ExportPresetId) : "xiaohongshu";
   const namingMode: ExportNamingMode =
     r.namingMode === "original" || r.namingMode === "custom" ? r.namingMode : "template";
+  const rawVersion = typeof r.version === "number" && Number.isFinite(r.version) ? r.version : null;
+  const hasOnb = typeof r.onboardingVersion === "number" && Number.isFinite(r.onboardingVersion) && r.onboardingVersion >= 0;
+  const onboardingVersion =
+    rawVersion !== null && rawVersion < 4
+      ? hasOnb
+        ? Math.floor(r.onboardingVersion as number)
+        : 1
+      : hasOnb
+        ? Math.floor(r.onboardingVersion as number)
+        : rawVersion === null
+          ? 1
+          : 0;
+  const clamp01 = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0.05, v)) : d);
   return {
-    version: 3,
+    version: SETTINGS_VERSION,
+    onboardingVersion,
+    onboardingDismissed: Boolean(r.onboardingDismissed),
+    shortcuts: sanitizeShortcutOverrides(r.shortcuts),
+    brandLogoEnabled: Boolean(r.brandLogoEnabled),
+    brandLogoPosition: typeof r.brandLogoPosition === "string" ? r.brandLogoPosition : "topLeft",
+    brandLogoSize: typeof r.brandLogoSize === "number" ? Math.min(0.12, Math.max(0.01, r.brandLogoSize)) : 0.032,
+    brandLogoOpacity: clamp01(r.brandLogoOpacity, 0.85),
+    brandLogoTint: typeof r.brandLogoTint === "string" ? r.brandLogoTint : "auto",
+    customLogoEnabled: Boolean(r.customLogoEnabled),
+    customLogoPosition: typeof r.customLogoPosition === "string" ? r.customLogoPosition : "bottomRight",
+    customLogoSize: typeof r.customLogoSize === "number" ? Math.min(0.2, Math.max(0.01, r.customLogoSize)) : 0.035,
+    customLogoOpacity: clamp01(r.customLogoOpacity, 1),
+    customLogoTint: typeof r.customLogoTint === "string" ? r.customLogoTint : "none",
+    exportDirStrategy: r.exportDirStrategy === "photoSubdir" ? "photoSubdir" : "fixed",
+    exportSubdirName: typeof r.exportSubdirName === "string" && r.exportSubdirName.trim() ? r.exportSubdirName.slice(0, 40) : "framed",
     author: typeof r.author === "string" ? r.author : "",
     lastTemplateId: typeof r.lastTemplateId === "string" ? r.lastTemplateId : "",
     recentFontIds: Array.isArray(r.recentFontIds) ? r.recentFontIds.filter((x) => typeof x === "string").slice(0, 12) : [],
@@ -224,7 +275,9 @@ export function normalizeSession(raw: unknown): SessionFile | null {
   const r = raw as Partial<SessionFile>;
   if (typeof r.templateId !== "string") return null;
   return {
-    version: 2,
+    version: 3,
+    photoOverrides: r.photoOverrides && typeof r.photoOverrides === "object" ? (r.photoOverrides as Record<string, PhotoOverrideEntry>) : {},
+    flaggedPaths: Array.isArray(r.flaggedPaths) ? r.flaggedPaths.filter((x): x is string => typeof x === "string") : [],
     photoPaths: Array.isArray(r.photoPaths) ? r.photoPaths.filter((x) => typeof x === "string") : [],
     activePath: typeof r.activePath === "string" ? r.activePath : null,
     templateId: r.templateId,
@@ -260,113 +313,20 @@ export function normalizeSession(raw: unknown): SessionFile | null {
 }
 
 function captureEditorSnapshot(s: AppState): EditorSnapshot {
-  const fields = {} as EditorFields;
-  for (const key of HISTORY_FIELD_KEYS) {
-    (fields as Record<string, unknown>)[key] = s[key];
-  }
-  return {
-    ...fields,
-    params: { ...s.params },
-    textFont: { ...s.textFont, fallback: [...s.textFont.fallback] },
-    cameraAliases: { ...s.cameraAliases },
-    compositions: { ...s.compositions },
-  };
+  return captureSnapshotCore(s);
 }
-
-function shallowRecordEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
-}
-
-function fieldChanged(key: HistoryFieldKey, a: unknown, b: unknown): boolean {
-  if (a === b) return false;
-  if ((key === "params" || key === "cameraAliases") && a && b) {
-    return !shallowRecordEqual(a as Record<string, unknown>, b as Record<string, unknown>);
-  }
-  if (key === "textFont" && a && b) {
-    const fa = a as FontRequest;
-    const fb = b as FontRequest;
-    return fa.postscript !== fb.postscript || fa.family !== fb.family || fa.style !== fb.style || fa.fallback.join("|") !== fb.fallback.join("|");
-  }
-  return true;
-}
-
-function sameComposition(a: Composition | undefined, b: Composition | undefined): boolean {
-  const ca = a ?? DEFAULT_COMPOSITION;
-  const cb = b ?? DEFAULT_COMPOSITION;
-  return (
-    ca.zoom === cb.zoom &&
-    ca.centerX === cb.centerX &&
-    ca.centerY === cb.centerY &&
-    (ca.angle ?? 0) === (cb.angle ?? 0) &&
-    (ca.cropRatio ?? null) === (cb.cropRatio ?? null)
-  );
-}
-
 function buildHistoryEntry(label: string, before: EditorSnapshot, next: AppState): HistoryEntry | null {
-  const entryBefore: Partial<EditorFields> = {};
-  const entryAfter: Partial<EditorFields> = {};
-  for (const key of HISTORY_FIELD_KEYS) {
-    if (fieldChanged(key, before[key], next[key])) {
-      (entryBefore as Record<string, unknown>)[key] = before[key];
-      (entryAfter as Record<string, unknown>)[key] = next[key];
-    }
-  }
-  const compositionChanges: NonNullable<HistoryEntry["compositionChanges"]> = {};
-  const paths = new Set([...Object.keys(before.compositions), ...Object.keys(next.compositions)]);
-  for (const path of paths) {
-    const b = before.compositions[path];
-    const a = next.compositions[path];
-    if (!sameComposition(a, b)) {
-      compositionChanges[path] = { before: { ...(b ?? DEFAULT_COMPOSITION) }, after: { ...(a ?? DEFAULT_COMPOSITION) } };
-    }
-  }
-  if (Object.keys(entryBefore).length === 0 && Object.keys(compositionChanges).length === 0) return null;
-  return {
-    label,
-    before: entryBefore,
-    after: entryAfter,
-    ...(Object.keys(compositionChanges).length > 0 ? { compositionChanges } : {}),
-  };
+  return buildHistoryEntryCore(label, before, next);
 }
-
 function applyHistoryEntry(s: AppState, entry: HistoryEntry, direction: "undo" | "redo"): Partial<AppState> {
-  const values = direction === "undo" ? entry.before : entry.after;
-  const patch: Partial<AppState> = { ...values } as Partial<AppState>;
-  if (entry.compositionChanges) {
-    const compositions = { ...s.compositions };
-    for (const [path, change] of Object.entries(entry.compositionChanges)) {
-      compositions[path] = { ...(direction === "undo" ? change.before : change.after) };
-    }
-    patch.compositions = compositions;
-  }
-  return patch;
-}
-
-function inferHistoryLabel(patch: Partial<AppState>): string {
-  const keys = Object.keys(patch);
-  if (keys.includes("templateId")) return "切换边框模板";
-  if (keys.includes("textContent")) return "修改文字内容";
-  if (keys.includes("textFont")) return "更换文字字体";
-  if (keys.includes("textColor")) return "修改文字颜色";
-  if (keys.includes("textOpacity")) return "调整文字透明度";
-  if (keys.includes("textLetterSpacingEm")) return "调整字间距";
-  if (keys.includes("textVisible")) return "切换文字显隐";
-  if (keys.includes("textAutoFit")) return "调整自动字号";
-  if (keys.includes("author")) return "修改署名";
-  if (keys.includes("cameraAliases")) return "修改相机别名";
-  if (keys.includes("lensAliases")) return "修改镜头别名";
-  if (keys.includes("barsUnlinked")) return "切换上下留白联动";
-  if (keys.includes("params")) return "调整边框留白";
-  if (keys.includes("compositions")) return "移动取景构图";
-  return "编辑样式";
+  return applyHistoryEntryCore(s, entry, direction);
 }
 
 export function buildMetadata(
   photo: PhotoInfo,
   aliases: Record<string, string>,
   lensAliases: Record<string, string> = {},
+  photoCameraOverride?: string,
 ): PhotoMetadata {
   const key = cameraKey(photo);
   const alias = aliases[key]?.trim();
@@ -374,7 +334,7 @@ export function buildMetadata(
   const lensAlias = lensKey ? lensAliases[lensKey]?.trim() : "";
   return {
     ...photo.metadata,
-    cameraOverride: alias ? alias : null,
+    cameraOverride: photoCameraOverride?.trim() ? photoCameraOverride.trim() : alias ? alias : null,
     lensOverride: lensAlias ? lensAlias : null,
   };
 }
@@ -388,20 +348,36 @@ export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: bo
       ? state.cropDraft.draft
       : state.compositions[photo.path] ?? DEFAULT_COMPOSITION,
   );
-  return {
+  const photoOv = state.photoOverrides[photo.path];
+  const textSynth = composeSceneTextOverrides({
     template,
-    params: { ...state.params },
-    text: {
+    primary: {
       visible: state.textVisible,
       content: state.textContent,
-      font: { ...state.textFont, fallback: [...state.textFont.fallback] },
+      font: state.textFont,
       color: state.textColor,
       opacity: state.textOpacity,
       autoFit: state.textAutoFit,
-      letterSpacing: state.textLetterSpacingEm !== 0 ? state.textLetterSpacingEm * captionPx : undefined,
+      letterSpacingEm: state.textLetterSpacingEm,
     },
+    layerTextStyles: state.layerTextStyles,
+    photoTextOverrides: photoOv?.text,
+    captionPx,
+  });
+  const metadata = buildMetadata(photo, state.cameraAliases, state.lensAliases, photoOv?.cameraAlias);
+  return {
+    template,
+    params: { ...state.params },
+    text: textSynth.text,
+    ...(textSynth.textLayers ? { textLayers: textSynth.textLayers } : {}),
+    ...(state.brandLogoEnabled
+      ? { brandLogo: { enabled: true, position: state.brandLogoPosition, sizeRatio: state.brandLogoSize, opacity: state.brandLogoOpacity, tint: state.brandLogoTint } }
+      : {}),
+    ...(state.customLogoEnabled && state.customLogoInfo
+      ? { customLogo: { enabled: true, position: state.customLogoPosition, sizeRatio: state.customLogoSize, opacity: state.customLogoOpacity, tint: state.customLogoTint === "none" ? null : state.customLogoTint, aspect: state.customLogoInfo.aspect } }
+      : {}),
     author: state.author,
-    metadata: buildMetadata(photo, state.cameraAliases, state.lensAliases),
+    metadata,
     source: { width: photo.width, height: photo.height },
     composition,
     preview,
@@ -410,7 +386,10 @@ export function buildSceneRequest(state: AppState, photo: PhotoInfo, preview: bo
 
 export function buildSettingsPayload(s: AppState): PersistedSettings {
   return {
-    version: 3,
+    version: SETTINGS_VERSION,
+    shortcuts: { ...s.shortcutOverrides },
+    onboardingVersion: s.onboardingVersion,
+    onboardingDismissed: s.onboardingDismissed,
     author: s.author,
     lastTemplateId: s.templateId,
     recentFontIds: s.recentFontIds,
@@ -434,6 +413,18 @@ export function buildSettingsPayload(s: AppState): PersistedSettings {
     uiScale: clampUiScale(s.uiScale),
     uiFontScale: s.uiFontScale,
     reduceMotion: s.reduceMotion,
+    brandLogoEnabled: s.brandLogoEnabled,
+    brandLogoPosition: s.brandLogoPosition,
+    brandLogoSize: s.brandLogoSize,
+    brandLogoOpacity: s.brandLogoOpacity,
+    brandLogoTint: s.brandLogoTint,
+    customLogoEnabled: s.customLogoEnabled,
+    customLogoPosition: s.customLogoPosition,
+    customLogoSize: s.customLogoSize,
+    customLogoOpacity: s.customLogoOpacity,
+    customLogoTint: s.customLogoTint,
+    exportDirStrategy: s.exportDirStrategy,
+    exportSubdirName: s.exportSubdirName,
   };
 }
 
@@ -446,8 +437,20 @@ export function buildSessionPayload(s: AppState): SessionFile {
       if (pathSet.has(path)) compositions[path] = { ...comp };
     }
   }
+  const photoOverrides: Record<string, PhotoOverrideEntry> = {};
+  const flaggedPaths: string[] = [];
+  if (restore) {
+    for (const [path, ov] of Object.entries(s.photoOverrides)) {
+      if (pathSet.has(path)) photoOverrides[path] = ov;
+    }
+    for (const p of s.flaggedPaths) {
+      if (pathSet.has(p)) flaggedPaths.push(p);
+    }
+  }
   return {
-    version: 2,
+    version: 3,
+    photoOverrides,
+    flaggedPaths,
     photoPaths: restore ? s.photos.map((p) => p.path) : [],
     activePath: restore && s.activePath && pathSet.has(s.activePath) ? s.activePath : null,
     templateId: s.templateId,
@@ -469,22 +472,15 @@ export function buildSessionPayload(s: AppState): SessionFile {
   };
 }
 
-export function activePhotoOf(s: AppState): PhotoInfo | null {
-  if (!s.activePath) return null;
-  return s.photos.find((p) => p.path === s.activePath) ?? null;
-}
+export { activePhotoOf, bottomSpecClamp, normalizeHex, nextToastId } from "./storeUtils";
+import { activePhotoOf, bottomSpecClamp, normalizeHex, nextToastId } from "./storeUtils";
 
 export function textLayerOf(layout: SolvedLayout | undefined | null): TextResolved | null {
   if (!layout) return null;
   return (layout.layers.find((l) => l.kind === "text") as TextResolved | undefined) ?? null;
 }
 
-let toastCounter = 1;
-function nextToastId(): string {
-  return `toast-${Date.now()}-${toastCounter++}`;
-}
-
-async function fetchThumbUrls(photos: PhotoInfo[]): Promise<Record<string, string>> {
+export async function fetchThumbUrls(photos: PhotoInfo[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const toFetch: string[] = [];
   for (const photo of photos) {
@@ -514,7 +510,7 @@ async function fetchThumbUrls(photos: PhotoInfo[]): Promise<Record<string, strin
  * templates saved in-app get a real gallery thumbnail. Returns null if the
  * frame is unavailable or too large for the IPC payload.
  */
-async function capturePreviewPng(state: AppState): Promise<number[] | null> {
+export async function capturePreviewPng(state: AppState): Promise<number[] | null> {
   const url = state.previewUrl;
   if (!url || state.previewPhotoPath !== state.activePath) return null;
   try {
@@ -554,7 +550,7 @@ async function capturePreviewPng(state: AppState): Promise<number[] | null> {
   }
 }
 
-async function fetchTemplatePreviewUrls(
+export async function fetchTemplatePreviewUrls(
   entries: TemplateEntry[],
   existing: Record<string, string>,
 ): Promise<Record<string, string>> {
@@ -587,6 +583,8 @@ export interface AppState {
 
   // Photos
   photos: PhotoInfo[];
+  photosByPath: Record<string, PhotoInfo>;
+  photoOrder: string[];
   activePath: string | null;
   cropDraft: { path: string; before: Composition; draft: Composition } | null;
 
@@ -628,11 +626,43 @@ export interface AppState {
   cameraAliases: Record<string, string>;
   lensAliases: Record<string, string>;
   confirmOnClose: boolean;
+  activeTextLayerId: string | null;
+  layerTextStyles: Record<string, TextLayerOverride>;
+  photoOverrides: Record<string, PhotoOverrideEntry>;
+  fontFallbackByPath: Record<string, boolean>;
+  flaggedPaths: string[];
+  selectedPaths: string[];
+  anchorPath: string | null;
+  brandLogoEnabled: boolean;
+  brandLogoPosition: string;
+  brandLogoSize: number;
+  brandLogoOpacity: number;
+  brandLogoTint: string;
+  customLogoEnabled: boolean;
+  customLogoPosition: string;
+  customLogoSize: number;
+  customLogoOpacity: number;
+  customLogoTint: string;
+  customLogoInfo: CustomLogoInfo | null;
+  exportDirStrategy: ExportDirStrategy;
+  exportSubdirName: string;
+  presets: RecipePreset[];
+  activePresetId: string | null;
   restorePhotosOnLaunch: boolean;
   themeMode: ThemeMode;
   uiScale: number;
   uiFontScale: UiFontScale;
   reduceMotion: boolean;
+  shortcutOverrides: Record<string, string | null>;
+  onboardingVersion: number;
+  onboardingDismissed: boolean;
+  onboardingActive: boolean;
+  onboardingPhase: "import" | "photo";
+  onboardingStep: number;
+  onboardingManual: boolean;
+  onboardingNoRemindDraft: boolean;
+  onboardingSessionClosed: boolean;
+  recordingActionId: ShortcutActionId | null;
 
   // History
   past: HistoryEntry[];
@@ -695,6 +725,17 @@ export interface AppState {
   setUiFontScale: (scale: UiFontScale) => void;
   setReduceMotion: (value: boolean) => void;
   resetAppearanceSettings: () => void;
+  setShortcutOverride: (id: ShortcutActionId, chord: string | null) => void;
+  resetShortcutOverride: (id: ShortcutActionId) => void;
+  resetAllShortcutOverrides: () => void;
+  applyShortcutOverridesMap: (next: Record<string, string | null>) => void;
+  setRecordingActionId: (id: ShortcutActionId | null) => void;
+  startOnboarding: (manual: boolean) => void;
+  nextOnboardingStep: () => void;
+  prevOnboardingStep: () => void;
+  closeOnboarding: () => void;
+  finishOnboarding: () => void;
+  setOnboardingNoRemind: (value: boolean) => void;
   refreshTemplates: () => Promise<void>;
   loadThumbnails: (paths: string[]) => Promise<void>;
 
@@ -724,6 +765,25 @@ export interface AppState {
   clearCameraAlias: (key: string) => void;
   updateLensAlias: (key: string, value: string) => void;
   clearLensAlias: (key: string) => void;
+  setActiveTextLayer: (id: string | null) => void;
+  setLayerTextStyle: (layerId: string, patch: Partial<TextLayerOverride>) => void;
+  setLayerTextStyleLive: (layerId: string, patch: Partial<TextLayerOverride>) => void;
+  resetLayerTextStyle: (layerId: string) => void;
+  setLogoStyle: (patch: Partial<LogoStyleSettings>) => void;
+  applyCustomLogoFile: (path: string) => Promise<boolean>;
+  clearCustomLogo: () => Promise<void>;
+  togglePhotoFlag: (path: string) => void;
+  selectPhotoClick: (path: string, opts?: { toggle?: boolean; range?: boolean }) => void;
+  selectAllPhotos: () => void;
+  clearSelection: () => void;
+  setPhotoTextOverride: (path: string, layerId: string, patch: Partial<TextLayerOverride>) => void;
+  setPhotoCameraAliasOverride: (path: string, alias: string) => void;
+  clearPhotoOverrides: (path: string) => void;
+  applyCompositionBatch: (target: "all" | "selected", opts?: { ratio?: number | null }) => void;
+  resetCompositionBatch: (target: "all" | "selected") => void;
+  applyRecipePreset: (id: string) => void;
+  saveCurrentAsRecipe: (name: string) => Promise<boolean>;
+  deleteRecipe: (id: string) => Promise<void>;
   undo: () => void;
   redo: () => void;
 
@@ -764,6 +824,8 @@ export interface AppState {
   setNamingTemplate: (value: string) => void;
   setExportScope: (scope: ExportScope) => void;
   setPhotoFilter: (filter: PhotoFilter) => void;
+  setExportDirStrategy: (strategy: ExportDirStrategy) => void;
+  setExportSubdirName: (name: string) => void;
   setPreserveCamera: (value: boolean) => void;
   setPreserveCopyright: (value: boolean) => void;
   runExport: (itemsOverride?: ExportItem[]) => Promise<void>;
@@ -779,6 +841,71 @@ export interface AppState {
   deleteUserTemplate: (id: string) => Promise<boolean>;
   importTemplates: (paths: string[]) => Promise<void>;
   exportTemplate: (id: string, dest: string) => Promise<void>;
+}
+
+
+export function buildBuiltinRecipePresets(templates: TemplateEntry[]): RecipePreset[] {
+  const findT = (id: string) => templates.find((t) => t.template.id === id)?.template ?? templates[0]?.template;
+  const make = (id: string, name: string, tpl: Template | undefined, exportCfg: RecipePreset["export"]): RecipePreset | null => {
+    if (!tpl) return null;
+    const ts = templateTextStyle(tpl);
+    const dp = defaultParams(tpl);
+    if (tpl.id === "cinema-black" && dp.bottomBarRatio !== undefined) dp.bottomBarRatio = dp.barRatio;
+    return {
+      id,
+      name,
+      builtin: true,
+      template: cloneTemplate(tpl),
+      params: dp,
+      barsUnlinked: false,
+      text: {
+        content: ts.content,
+        visible: true,
+        font: { ...ts.font, fallback: [...ts.font.fallback] },
+        fontCustomized: false,
+        color: ts.color,
+        colorCustomized: false,
+        opacity: ts.opacity,
+        autoFit: ts.autoFit,
+        letterSpacingEm: 0,
+      },
+      export: exportCfg,
+    };
+  };
+  const baseExp: RecipePreset["export"] = {
+    format: "jpeg",
+    quality: 95,
+    sizeMode: "original",
+    presetId: "xiaohongshu",
+    customMaxDimension: 2560,
+    targetSizeMb: 2,
+    namingMode: "template",
+    namingTemplate: "MarginS_{seq}",
+    preserveCamera: false,
+    preserveCopyright: false,
+    dirStrategy: "fixed",
+    subdirName: "framed",
+  };
+  return [
+    make("builtin-archive", "默认（原尺寸存档）", findT("white-paper"), { ...baseExp }),
+    make("builtin-social-2560", "社交分享 2560（原图 framed/ 子目录）", findT("white-paper"), {
+      ...baseExp,
+      quality: 92,
+      sizeMode: "preset",
+      presetId: "xiaohongshu",
+      dirStrategy: "photoSubdir",
+      subdirName: "framed",
+    }),
+  ].filter((p): p is RecipePreset => Boolean(p));
+}
+
+export async function persistUserRecipes(list: RecipePreset[]): Promise<void> {
+  const userOnly = list.filter((p) => !p.builtin).map((p) => JSON.parse(JSON.stringify(p)) as RecipePreset);
+  try {
+    await bridge.savePresets(userOnly);
+  } catch {
+    /* ignore best-effort */
+  }
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -800,7 +927,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const entry = buildHistoryEntry(label ?? inferHistoryLabel(patch), before, nextState);
     set({
       ...patch,
-      ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
+      past: mergePastEntry(s.past, entry, true),
       future: [],
       dragBefore: null,
       dragLabel: null,
@@ -825,15 +952,11 @@ export const useAppStore = create<AppState>((set, get) => {
     const patch = mutator(s);
     if (!patch) return;
     const now = Date.now();
-    const shouldPush = s.lastCoalesceKey !== key || now - s.lastCoalesceAt > 500 || !s.coalesceBase;
+    const shouldPush = shouldStartCoalescePush(s.lastCoalesceKey, key, now, s.lastCoalesceAt, Boolean(s.coalesceBase));
     const before = shouldPush ? captureEditorSnapshot(s) : (s.coalesceBase as EditorSnapshot);
     const nextState = { ...s, ...patch } as AppState;
     const entry = buildHistoryEntry(inferHistoryLabel(patch), before, nextState);
-    const past = !entry
-      ? s.past
-      : shouldPush
-        ? [...s.past.slice(-59), entry]
-        : [...s.past.slice(0, -1), entry];
+    const past = mergePastEntry(s.past, entry, shouldPush);
     set({
       ...patch,
       past,
@@ -851,7 +974,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const entry = buildHistoryEntry(label, captureEditorSnapshot(s), { ...s, ...patch } as AppState);
     set({
       ...patch,
-      ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
+      past: mergePastEntry(s.past, entry, true),
       future: [],
       dragBefore: null,
       dragLabel: null,
@@ -868,6 +991,16 @@ export const useAppStore = create<AppState>((set, get) => {
     return { params: defaults, barsUnlinked: false };
   };
 
+  const sliceDeps: SliceDeps = {
+    set: (partial) => set(partial),
+    get,
+    commitPatch,
+    livePatch,
+    coalescePatch,
+    pushStandaloneHistory,
+    showHistoryNotice,
+    applyTemplateToStyle,
+  };
   return {
     booting: true,
     bootError: null,
@@ -878,11 +1011,11 @@ export const useAppStore = create<AppState>((set, get) => {
     templatePreviewUrls: {},
     thumbUrls: {},
     importing: false,
-
     photos: [],
+    photosByPath: {},
+    photoOrder: [],
     activePath: null,
     cropDraft: null,
-
     templateId: "",
     template: null,
     params: {},
@@ -903,7 +1036,6 @@ export const useAppStore = create<AppState>((set, get) => {
     textLetterSpacingEm: 0,
     author: "",
     compositions: {},
-
     recentFontIds: [],
     favoriteFontIds: [],
     exportDir: "",
@@ -923,13 +1055,44 @@ export const useAppStore = create<AppState>((set, get) => {
     preserveCopyright: false,
     cameraAliases: {},
     lensAliases: {},
+    activeTextLayerId: null,
+    layerTextStyles: {},
+    photoOverrides: {},
+    fontFallbackByPath: {},
+    flaggedPaths: [],
+    selectedPaths: [],
+    anchorPath: null,
+    brandLogoEnabled: false,
+    brandLogoPosition: "topLeft",
+    brandLogoSize: 0.032,
+    brandLogoOpacity: 0.85,
+    brandLogoTint: "auto",
+    customLogoEnabled: false,
+    customLogoPosition: "bottomRight",
+    customLogoSize: 0.035,
+    customLogoOpacity: 1,
+    customLogoTint: "none",
+    customLogoInfo: null,
+    exportDirStrategy: "fixed",
+    exportSubdirName: "framed",
+    presets: [],
+    activePresetId: null,
     confirmOnClose: true,
     restorePhotosOnLaunch: false,
     themeMode: "system",
     uiScale: 1,
     uiFontScale: "standard",
     reduceMotion: false,
-
+    shortcutOverrides: {},
+    onboardingVersion: 0,
+    onboardingDismissed: false,
+    onboardingActive: false,
+    onboardingPhase: "import",
+    onboardingStep: 0,
+    onboardingManual: false,
+    onboardingNoRemindDraft: false,
+    onboardingSessionClosed: false,
+    recordingActionId: null,
     past: [],
     future: [],
     dragBefore: null,
@@ -938,14 +1101,12 @@ export const useAppStore = create<AppState>((set, get) => {
     lastCoalesceKey: null,
     lastCoalesceAt: 0,
     lastHistoryNotice: null,
-
     previewUrl: null,
     previewHeader: null,
     previewPhotoPath: null,
     previewLatencyMs: null,
     previewLoading: false,
     previewError: null,
-
     activeTab: "border",
     dragActive: false,
     galleryOpen: false,
@@ -959,13 +1120,11 @@ export const useAppStore = create<AppState>((set, get) => {
     canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 },
     canvasFitScale: 1,
     __previewRevisionCounter: 0,
-
     exportRunning: false,
     exportCancelling: false,
     exportProgress: null,
     exportSummary: null,
     exportError: null,
-
     async boot() {
       if (get().hydrated) return;
       set({ booting: true, bootError: null });
@@ -979,10 +1138,14 @@ export const useAppStore = create<AppState>((set, get) => {
         ]);
         const settings = normalizeSettings(settingsRaw);
         const session = normalizeSession(sessionRaw);
+        const customLogoInfo = await Promise.resolve(bridge.getCustomLogo?.() ?? null).catch(() => null);
+        const userPresetsRaw = await Promise.resolve(bridge.loadPresets?.() ?? []).catch(() => []);
         const templates = templateEntries;
         if (templates.length === 0) throw new Error("未加载到任何边框模板");
         const previewUrls = await fetchTemplatePreviewUrls(templates, {});
 
+        const builtInPresets = buildBuiltinRecipePresets(templates);
+        const recipePresets = [...builtInPresets, ...(Array.isArray(userPresetsRaw) ? userPresetsRaw.filter((p) => p && typeof p.id === "string" && !p.builtin) : [])];
         const preferredId = session?.templateId || settings.lastTemplateId || "blur-frame";
         const chosen = templates.find((t) => t.template.id === preferredId) ?? templates[0];
         const template = cloneTemplate(chosen.template);
@@ -1065,7 +1228,7 @@ export const useAppStore = create<AppState>((set, get) => {
           templates,
           templatePreviewUrls: previewUrls,
           thumbUrls,
-          photos,
+          ...withPhotoIndex(photos),
           activePath,
           compositions: shouldRestorePhotos ? compositions : {},
           templateId: template.id,
@@ -1097,12 +1260,34 @@ export const useAppStore = create<AppState>((set, get) => {
           preserveCopyright: settings.preserveCopyright,
           cameraAliases: settings.cameraAliases,
           lensAliases: settings.lensAliases,
+          brandLogoEnabled: settings.brandLogoEnabled,
+          brandLogoPosition: settings.brandLogoPosition,
+          brandLogoSize: settings.brandLogoSize,
+          brandLogoOpacity: settings.brandLogoOpacity,
+          brandLogoTint: settings.brandLogoTint,
+          customLogoEnabled: settings.customLogoEnabled && Boolean(customLogoInfo),
+          customLogoPosition: settings.customLogoPosition,
+          customLogoSize: settings.customLogoSize,
+          customLogoOpacity: settings.customLogoOpacity,
+          customLogoTint: settings.customLogoTint,
+          customLogoInfo,
+          exportDirStrategy: settings.exportDirStrategy,
+          exportSubdirName: settings.exportSubdirName,
+          presets: recipePresets,
+          photoOverrides: session?.photoOverrides ?? {},
+          flaggedPaths: session?.flaggedPaths ?? [],
+          selectedPaths: activePath ? [activePath] : [],
+          anchorPath: activePath,
           confirmOnClose: settings.confirmOnClose,
           restorePhotosOnLaunch: settings.restorePhotosOnLaunch,
           themeMode: settings.themeMode,
           uiScale: settings.uiScale,
           uiFontScale: settings.uiFontScale,
           reduceMotion: settings.reduceMotion,
+          shortcutOverrides: settings.shortcuts,
+          onboardingVersion: settings.onboardingVersion,
+          onboardingDismissed: settings.onboardingDismissed,
+          onboardingNoRemindDraft: settings.onboardingDismissed,
           past: [],
           future: [],
           dragBefore: null,
@@ -1137,1025 +1322,15 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ booting: false, bootError: describeError(err) });
       }
     },
-
-    pushToast(toast) {
-      const id = nextToastId();
-      set((s) => ({ toasts: [...s.toasts.slice(-4), { ...toast, id }] }));
-      return id;
-    },
-
-    dismissToast(id) {
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-    },
-
-    setActiveTab(tab) {
-      set({ activeTab: tab });
-    },
-
-    setGalleryOpen(open) {
-      set({ galleryOpen: open });
-    },
-
-    openGallery(originRect) {
-      set({ galleryOpen: true, galleryOrigin: originRect ?? null });
-    },
-
-    clearGalleryOrigin() {
-      set({ galleryOrigin: null });
-    },
-
-    openSettings() {
-      set({ settingsOpen: true });
-    },
-
-    closeSettings() {
-      set({ settingsOpen: false });
-    },
-
-    toggleSettings() {
-      set((s) => ({ settingsOpen: !s.settingsOpen }));
-    },
-
-    openExitConfirm() {
-      set({ exitConfirmOpen: true });
-    },
-
-    closeExitConfirm() {
-      set({ exitConfirmOpen: false, exitSaveError: null });
-    },
-
-    setExitSaveError(message) {
-      set({ exitSaveError: message });
-    },
-
-    setConfirmOnClose(value) {
-      set({ confirmOnClose: Boolean(value) });
-    },
-
-    async setRestorePhotosOnLaunch(value) {
-      set({ restorePhotosOnLaunch: Boolean(value) });
-      // Persist both files immediately: turning it off must strip photo paths
-      // from session.json right away; turning it on snapshots the current list.
-      await persistSettingsNow();
-      await persistSessionNow();
-    },
-
-    setThemeMode(mode) {
-      set({ themeMode: mode });
-    },
-
-    setUiScale(scale) {
-      set({ uiScale: clampUiScale(scale) });
-    },
-
-    setUiFontScale(scale) {
-      set({ uiFontScale: normalizeUiFontScale(scale) });
-    },
-
-    setReduceMotion(value) {
-      set({ reduceMotion: Boolean(value) });
-    },
-
-    resetAppearanceSettings() {
-      set({ themeMode: "system", uiScale: 1, uiFontScale: "standard", reduceMotion: false });
-    },
-
-    async refreshTemplates() {
-      try {
-        const entries = await bridge.listTemplates();
-        const existing = get().templatePreviewUrls;
-        const previews = await fetchTemplatePreviewUrls(entries, existing);
-        set({ templates: entries, templatePreviewUrls: previews });
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "刷新模板列表失败", message: describeError(err) });
-      }
-    },
-
-    async loadThumbnails(paths) {
-      const missing = paths.filter((p) => !get().thumbUrls[p]);
-      if (missing.length === 0) return;
-      const photos = get().photos.filter((p) => missing.includes(p.path));
-      const urls = await fetchThumbUrls(photos);
-      set((s) => ({ thumbUrls: { ...s.thumbUrls, ...urls } }));
-    },
-
-    switchTemplate(id) {
-      const s = get();
-      if (s.templateId === id) return;
-      const entry = s.templates.find((t) => t.template.id === id);
-      if (!entry) return;
-      const template = cloneTemplate(entry.template);
-      const ts = templateTextStyle(template);
-      const applied = applyTemplateToStyle(template);
-      commitPatch(() => ({
-        templateId: template.id,
-        template,
-        params: applied.params,
-        barsUnlinked: false,
-        textFont: s.fontCustomized
-          ? s.textFont
-          : { ...ts.font, fallback: [...ts.font.fallback] },
-        textColor: s.colorCustomized ? s.textColor : ts.color,
-        // Keep text content/visibility/opacity/autofit across border switches.
-      }));
-    },
-
-    setParamLive(key, value) {
-      livePatch((s) => {
-        const template = s.template;
-        if (!template) return null;
-        const spec = template.params[key];
-        if (!spec) return null;
-        const nextVal = clampParam(spec, value);
-        const params = { ...s.params, [key]: nextVal };
-        if (template.id === "cinema-black" && key === "barRatio" && !s.barsUnlinked) {
-          const bottomSpec = template.params.bottomBarRatio;
-          if (bottomSpec) params.bottomBarRatio = clampParam(bottomSpec, nextVal);
-        }
-        if (template.id === "cinema-black" && key === "bottomBarRatio" && s.barsUnlinked) {
-          const topSpec = template.params.barRatio;
-          const clamped = bottomSpecClamp(template, nextVal);
-          params.bottomBarRatio = clamped;
-          void topSpec;
-        }
-        return { params };
-      });
-    },
-
-    setParamDirect(key, value) {
-      commitPatch((s) => {
-        const template = s.template;
-        if (!template) return null;
-        const spec = template.params[key];
-        if (!spec) return null;
-        const nextVal = clampParam(spec, value);
-        const params = { ...s.params, [key]: nextVal };
-        if (template.id === "cinema-black" && key === "barRatio" && !s.barsUnlinked) {
-          const bottomSpec = template.params.bottomBarRatio;
-          if (bottomSpec) params.bottomBarRatio = clampParam(bottomSpec, nextVal);
-        }
-        return { params };
-      });
-    },
-
-    commitInteraction() {
-      const s = get();
-      if (!s.dragBefore) return;
-      const entry = buildHistoryEntry(s.dragLabel ?? inferHistoryLabel({ params: s.params }), s.dragBefore, s);
-      set({
-        ...(entry ? { past: [...s.past.slice(-59), entry] } : {}),
-        future: [],
-        dragBefore: null,
-        dragLabel: null,
-        coalesceBase: null,
-        lastCoalesceKey: null,
-      });
-    },
-
-    resetParams() {
-      commitPatch((s) => {
-        const template = s.template;
-        if (!template) return null;
-        const applied = applyTemplateToStyle(template);
-        return { params: applied.params, barsUnlinked: false };
-      });
-    },
-
-    setBarsUnlinked(unlinked) {
-      commitPatch((s) => {
-        if (!s.template || s.template.id !== "cinema-black") return null;
-        if (s.barsUnlinked === unlinked) return null;
-        const params = { ...s.params };
-        if (!unlinked) params.bottomBarRatio = params.barRatio;
-        return { barsUnlinked: unlinked, params };
-      });
-    },
-
-    updateTextContent(value) {
-      coalescePatch("text", () => ({ textContent: value }));
-    },
-
-    commitTextContent(value) {
-      commitPatch(() => ({ textContent: value }));
-    },
-
-    setTextVisible(visible) {
-      commitPatch(() => ({ textVisible: visible }));
-    },
-
-    setTextAutoFit(enabled) {
-      commitPatch(() => ({ textAutoFit: enabled }));
-    },
-
-    setTextOpacityLive(value) {
-      const opacity = Math.min(1, Math.max(0.05, value));
-      livePatch(() => ({ textOpacity: opacity }));
-    },
-
-    setLetterSpacingLive(value) {
-      const em = Math.min(0.3, Math.max(-0.05, Number.isFinite(value) ? value : 0));
-      livePatch(() => ({ textLetterSpacingEm: Number(em.toFixed(3)) }));
-    },
-
-    updateTextColor(hex) {
-      coalescePatch("color", () => ({ textColor: normalizeHex(hex), colorCustomized: true }));
-    },
-
-    setTextColorDirect(hex) {
-      commitPatch(() => ({ textColor: normalizeHex(hex), colorCustomized: true }));
-    },
-
-    resetTextColor() {
-      commitPatch((s) => {
-        if (!s.template) return null;
-        return {
-          textColor: templateTextStyle(s.template).color,
-          colorCustomized: false,
-        };
-      });
-    },
-
-    setFont(font) {
-      commitPatch((s) => {
-        const nextFont: FontRequest = {
-          postscript: font.postscript,
-          family: font.family,
-          style: font.style,
-          fallback: s.textFont.fallback.length
-            ? s.textFont.fallback
-            : ["Segoe Print", "Comic Sans MS", "Microsoft YaHei"],
-        };
-        const recent = [font.id, ...s.recentFontIds.filter((id) => id !== font.id)].slice(0, 12);
-        return { textFont: nextFont, fontCustomized: true, recentFontIds: recent };
-      });
-    },
-
-    useTemplateDefaultFont() {
-      commitPatch((s) => {
-        if (!s.template) return null;
-        const ts = templateTextStyle(s.template);
-        return {
-          textFont: { ...ts.font, fallback: [...ts.font.fallback] },
-          fontCustomized: false,
-        };
-      });
-    },
-
-    toggleFavoriteFont(id) {
-      set((s) => ({
-        favoriteFontIds: s.favoriteFontIds.includes(id)
-          ? s.favoriteFontIds.filter((x) => x !== id)
-          : [...s.favoriteFontIds, id],
-      }));
-    },
-
-    async refreshFonts() {
-      if (get().fontScanning) return;
-      set({ fontScanning: true });
-      try {
-        const resp = await bridge.rescanFonts();
-        set({ fonts: resp.fonts });
-        const photo = activePhotoOf(get());
-        if (photo) schedulePreview(get(), { w: 1280, h: 720 }, false);
-        get().pushToast({
-          tone: "success",
-          title: `字体扫描完成（${resp.count} 个字体）`,
-          message: "预览与后续导出已热加载新字体目录，无需重启应用。",
-          duration: 4200,
-        });
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "重新扫描字体失败", message: describeError(err) });
-      } finally {
-        set({ fontScanning: false });
-      }
-    },
-
-    updateAuthor(value) {
-      coalescePatch("author", () => ({ author: value }));
-    },
-
-    commitAuthor(value) {
-      commitPatch(() => ({ author: value }));
-    },
-
-    appendCopyright() {
-      commitPatch((s) => {
-        const trimmed = s.author.trim();
-        if (trimmed.startsWith("©")) return null;
-        return { author: `©${trimmed}` };
-      });
-    },
-
-    updateCameraAlias(key, value) {
-      coalescePatch(`alias:${key}`, (s) => ({
-        cameraAliases: { ...s.cameraAliases, [key]: value },
-      }));
-    },
-
-    clearCameraAlias(key) {
-      commitPatch((s) => {
-        const next = { ...s.cameraAliases };
-        delete next[key];
-        return { cameraAliases: next };
-      });
-    },
-
-    updateLensAlias(key, value) {
-      coalescePatch(`lens:${key}`, (s) => ({
-        lensAliases: { ...s.lensAliases, [key]: value },
-      }));
-    },
-
-    clearLensAlias(key) {
-      commitPatch((s) => {
-        const next = { ...s.lensAliases };
-        delete next[key];
-        return { lensAliases: next };
-      });
-    },
-
-    undo() {
-      const s = get();
-      if (s.past.length === 0) return;
-      const entry = s.past[s.past.length - 1];
-      set({
-        ...applyHistoryEntry(s, entry, "undo"),
-        past: s.past.slice(0, -1),
-        future: [entry, ...s.future].slice(0, 60),
-        dragBefore: null,
-        dragLabel: null,
-        coalesceBase: null,
-        lastCoalesceKey: null,
-      });
-      showHistoryNotice(`已撤销：${entry.label}`);
-    },
-
-    redo() {
-      const s = get();
-      if (s.future.length === 0) return;
-      const entry = s.future[0];
-      set({
-        ...applyHistoryEntry(s, entry, "redo"),
-        past: [...s.past.slice(-59), entry],
-        future: s.future.slice(1),
-        dragBefore: null,
-        dragLabel: null,
-        coalesceBase: null,
-        lastCoalesceKey: null,
-      });
-      showHistoryNotice(`已重做：${entry.label}`);
-    },
-
-    async importPaths(paths) {
-      if (!paths || paths.length === 0 || get().importing) return;
-      set({ importing: true });
-      try {
-        const outcome = await bridge.importPaths(paths);
-        if (outcome.imported.length > 0) {
-          const s = get();
-          set({
-            photos: [...s.photos, ...outcome.imported],
-            activePath: s.activePath ?? outcome.imported[0]?.path ?? null,
-          });
-          void get().loadThumbnails(outcome.imported.map((p) => p.path));
-        }
-        if (outcome.skipped.length > 0) {
-          const first = outcome.skipped.slice(0, 3).map((s) => `${s.path.split(/[\\/]/).pop() ?? s.path}：${s.reason}`);
-          get().pushToast({
-            tone: "warning",
-            title: `${outcome.skipped.length} 个文件未添加`,
-            message: first.join("；"),
-            duration: 7000,
-          });
-        }
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "导入照片失败", message: describeError(err), duration: 7000 });
-      } finally {
-        set({ importing: false });
-      }
-    },
-
-    removePhoto(path) {
-      const s = get();
-      const idx = s.photos.findIndex((p) => p.path === path);
-      if (idx < 0) return;
-      const nextPhotos = s.photos.filter((p) => p.path !== path);
-      let nextActive = s.activePath;
-      const closingActive = s.activePath === path;
-      if (closingActive) {
-        nextActive = nextPhotos[Math.min(idx, nextPhotos.length - 1)]?.path ?? null;
-      }
-      const nextThumbs = { ...s.thumbUrls };
-      if (nextThumbs[path]) {
-        URL.revokeObjectURL(nextThumbs[path]);
-        delete nextThumbs[path];
-      }
-      const nextCompositions = { ...s.compositions };
-      delete nextCompositions[path];
-      const clearingPreview = s.previewPhotoPath === path || closingActive;
-      const oldUrl = clearingPreview ? s.previewUrl : null;
-      if (closingActive) resetPreviewScheduler();
-      void bridge.forgetPhoto(path).catch(() => undefined);
-      set({
-        photos: nextPhotos,
-        activePath: nextActive,
-        thumbUrls: nextThumbs,
-        compositions: nextCompositions,
-        cropDraft: null,
-        ...(closingActive ? { canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 } } : {}),
-        ...(clearingPreview
-          ? { previewUrl: null, previewHeader: null, previewPhotoPath: null, previewLoading: false, previewError: null }
-          : {}),
-      });
-      if (oldUrl) setTimeout(() => URL.revokeObjectURL(oldUrl), 0);
-      void persistSessionNow();
-    },
-
-    async closeActivePhoto() {
-      const s = get();
-      const path = s.activePath;
-      if (!path || !s.photos.some((p) => p.path === path)) return;
-      get().removePhoto(path);
-      await persistSessionNow();
-      get().pushToast({
-        tone: "info",
-        title: "已关闭当前图片，原文件未改动",
-        duration: 2600,
-      });
-    },
-
-    async closeAllPhotos() {
-      const s = get();
-      const paths = s.photos.map((p) => p.path);
-      if (paths.length === 0) return;
-      resetPreviewScheduler();
-      for (const url of Object.values(s.thumbUrls)) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          /* ignore */
-        }
-      }
-      if (s.previewUrl) {
-        const oldUrl = s.previewUrl;
-        setTimeout(() => URL.revokeObjectURL(oldUrl), 0);
-      }
-      const nextCompositions = { ...s.compositions };
-      for (const path of paths) delete nextCompositions[path];
-      for (const path of paths) void bridge.forgetPhoto(path).catch(() => undefined);
-      set({
-        photos: [],
-        activePath: null,
-        thumbUrls: {},
-        compositions: nextCompositions,
-        cropDraft: null,
-        previewUrl: null,
-        previewHeader: null,
-        previewPhotoPath: null,
-        previewLatencyMs: null,
-        previewLoading: false,
-        previewError: null,
-        canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 },
-        past: [],
-        future: [],
-        dragBefore: null,
-        lastCoalesceKey: null,
-      });
-      await persistSessionNow();
-      get().pushToast({
-        tone: "info",
-        title: "已关闭全部照片，原文件未改动",
-        duration: 2600,
-      });
-    },
-
-    setActivePhoto(path) {
-      if (get().activePath === path) return;
-      if (get().cropDraft) get().commitCropDraft();
-      set({
-        activePath: path,
-        canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 },
-      });
-    },
-
-    setCompositionLive(composition) {
-      const s = get();
-      if (!s.activePath) return;
-      const clamped = clampComposition(composition);
-      livePatch((st) => ({
-        compositions: { ...st.compositions, [s.activePath as string]: clamped },
-      }));
-    },
-
-    resetComposition() {
-      const s = get();
-      if (!s.activePath) return;
-      commitPatch((st) => ({
-        compositions: { ...st.compositions, [s.activePath as string]: { ...DEFAULT_COMPOSITION } },
-      }));
-    },
-
-    applyCompositionToAll() {
-      const s = get();
-      if (!s.activePath) return;
-      const current = clampComposition(s.compositions[s.activePath] ?? DEFAULT_COMPOSITION);
-      commitPatch((st) => {
-        const next: Record<string, Composition> = { ...st.compositions };
-        for (const p of st.photos) {
-          const existing = clampComposition(st.compositions[p.path] ?? DEFAULT_COMPOSITION);
-          next[p.path] = {
-            ...existing,
-            zoom: current.zoom,
-            centerX: current.centerX,
-            centerY: current.centerY,
-          };
-        }
-        return { compositions: next };
-      });
-      get().pushToast({
-        tone: "success",
-        title: `已将取景位置与缩放应用到全部 ${s.photos.length} 张照片（不含角度与裁切比例）`,
-        duration: 3600,
-      });
-    },
-
-    enterCrop(path) {
-      const target = path ?? get().activePath;
-      if (!target || !get().photos.some((p) => p.path === target)) return;
-      if (get().cropDraft) {
-        if (get().cropDraft?.path === target) return;
-        get().commitCropDraft();
-      }
-      const s = get();
-      const current = clampComposition(s.compositions[target] ?? DEFAULT_COMPOSITION);
-      set({ cropDraft: { path: target, before: { ...current }, draft: { ...current } }, activeTab: "photo" });
-    },
-
-    updateCropDraft(next) {
-      const cur = get().cropDraft;
-      if (!cur) return;
-      const merged = normalizeCropComposition({ ...cur.draft, ...next });
-      set({ cropDraft: { ...cur, draft: merged } });
-    },
-
-    commitCropDraft() {
-      const cur = get().cropDraft;
-      if (!cur) return;
-      const draft = clampComposition(cur.draft);
-      set({ cropDraft: null });
-      commitPatch((st) => ({
-        compositions: { ...st.compositions, [cur.path]: draft },
-      }), "裁切与旋转");
-    },
-
-    cancelCropDraft() {
-      if (!get().cropDraft) return;
-      set({ cropDraft: null });
-    },
-
-    setFitView() {
-      set({ canvasView: { fit: true, zoom: 1, panX: 0, panY: 0 } });
-    },
-
-    setActualSize() {
-      set({ canvasView: { fit: false, zoom: 1, panX: 0, panY: 0 } });
-    },
-
-    setCanvasFitScale(fitScale) {
-      if (!Number.isFinite(fitScale) || fitScale <= 0) return;
-      set((s) => (Math.abs(s.canvasFitScale - fitScale) < 1e-5 ? {} : { canvasFitScale: fitScale }));
-    },
-
-    stepZoom(factor) {
-      set((s) => ({ canvasView: nextZoomView(s.canvasView, s.canvasFitScale, factor) }));
-    },
-
-    setZoomValue(zoom) {
-      set((s) => ({
-        canvasView: {
-          ...s.canvasView,
-          fit: false,
-          zoom: Math.min(8, Math.max(0.05, zoom)),
-        },
-      }));
-    },
-
-    setPan(x, y) {
-      set((s) => ({ canvasView: { ...s.canvasView, panX: x, panY: y } }));
-    },
-
-    setPreviewPending(photoPath) {
-      const s = get();
-      const mismatch = photoPath !== s.previewPhotoPath;
-      set({ previewLoading: true, previewError: null, ...(mismatch ? { previewLoading: true } : {}) });
-      if (photoPath && mismatch) {
-        // Keep the old frame hidden via previewPhotoPath mismatch; nothing else to do.
-      }
-    },
-
-    setPreviewResult(photoPath, header, url, latencyMs) {
-      const old = get().previewUrl;
-      set({
-        previewUrl: url,
-        previewHeader: header,
-        previewPhotoPath: photoPath,
-        previewLatencyMs: latencyMs,
-        previewLoading: false,
-        previewError: null,
-      });
-      if (old && old !== url) setTimeout(() => URL.revokeObjectURL(old), 0);
-    },
-
-    setPreviewError(message) {
-      set({ previewError: message, previewLoading: false });
-    },
-
-    openExportPanel() {
-      if (get().photos.length === 0) return;
-      if (get().cropDraft) get().commitCropDraft();
-      const s = get();
-      const dir = s.exportDir || s.appInfo?.defaultExportDir || "";
-      set({
-        exportOpen: true,
-        exportDir: dir,
-        ...(s.exportRunning ? {} : { exportSummary: null, exportError: null, exportProgress: null }),
-      });
-    },
-
-    closeExportPanel() {
-      set({ exportOpen: false });
-    },
-
-    setExportDir(dir) {
-      set({ exportDir: dir });
-    },
-
-    setExportFormat(format) {
-      set({ exportFormat: format });
-    },
-
-    setExportSizeMode(mode) {
-      set({ exportSizeMode: mode });
-    },
-    setExportPresetId(id) {
-      set({ exportPresetId: id, exportSizeMode: "preset" });
-    },
-    setCustomMaxDimension(value) {
-      set({ customMaxDimension: Math.round(Math.min(16384, Math.max(256, value || 2560))) });
-    },
-    setTargetSizeMb(value) {
-      set({ targetSizeMb: Math.min(50, Math.max(0.2, Number.isFinite(value) ? value : 2)) });
-    },
-    setJpegQuality(value) {
-      set({ jpegQuality: Math.round(Math.min(100, Math.max(75, value))) });
-    },
-    setNamingMode(mode) {
-      set({ namingMode: mode });
-    },
-    setNamingTemplate(value) {
-      set({ namingTemplate: value });
-    },
-    setExportScope(scope) {
-      set({ exportScope: scope });
-    },
-    setPhotoFilter(filter) {
-      set({ photoFilter: filter });
-    },
-
-    setPreserveCamera(value) {
-      set({ preserveCamera: value });
-    },
-
-    setPreserveCopyright(value) {
-      set({ preserveCopyright: value });
-    },
-
-    async runExport(itemsOverride) {
-      const s = get();
-      if (s.exportRunning || !s.template || s.photos.length === 0) return;
-      const dir = s.exportDir || s.appInfo?.defaultExportDir || "";
-      if (!dir) {
-        get().pushToast({ tone: "error", title: "请选择导出位置" });
-        return;
-      }
-      if (!s.exportDir) set({ exportDir: dir });
-      const scopedPhotos = itemsOverride
-        ? null
-        : s.exportScope === "active" && s.activePath
-          ? s.photos.filter((p) => p.path === s.activePath)
-          : s.exportScope === "filtered"
-            ? filterPhotosForScope(s.photos, s.photoFilter, s.compositions)
-            : s.photos;
-      const items = itemsOverride ?? (scopedPhotos ?? []).map((photo) => {
-        const { template: _omit, ...sceneRest } = buildSceneRequest(s, photo, false);
-        void _omit;
-        return { path: photo.path, scene: sceneRest };
-      });
-      if (items.length === 0) {
-        get().pushToast({ tone: "warning", title: "当前范围内没有可导出的照片" });
-        return;
-      }
-      const sizing = resolveExportSizing(s);
-      const request: ExportRequest = {
-        items,
-        template: itemsOverride ? (s.lastExportRequest?.template ?? s.template) : s.template,
-        dir,
-        format: s.exportFormat,
-        templateName: s.template.name || "MarginS",
-        preserveCamera: s.preserveCamera,
-        preserveCopyright: s.preserveCopyright,
-        maxDimension: sizing.maxDimension,
-        maxWidth: sizing.maxWidth,
-        targetBytes: sizing.targetBytes,
-        jpegQuality: s.jpegQuality,
-        namingMode: s.namingMode,
-        namingTemplate: s.namingTemplate,
-      };
-      set({
-        exportRunning: true,
-        exportCancelling: false,
-        exportSummary: null,
-        exportError: null,
-        exportProgress: null,
-        lastExportRequest: request,
-      });
-      try {
-        const summary = await bridge.exportPhotos(request);
-        set({ exportSummary: summary, exportRunning: false, exportCancelling: false });
-        if (summary.failed === 0 && !summary.cancelled) {
-          get().pushToast({
-            tone: "success",
-            title: `已导出 ${summary.succeeded} 张`,
-            message: summary.dir,
-            action: { label: "打开所在文件夹", kind: "openFolder", target: summary.dir },
-            duration: 8000,
-          });
-        } else {
-          get().pushToast({
-            tone: summary.cancelled ? "warning" : "warning",
-            title: summary.cancelled
-              ? `导出已取消 · 成功 ${summary.succeeded} 张`
-              : `成功 ${summary.succeeded} 张，失败 ${summary.failed} 张`,
-            message: summary.dir,
-            action: { label: "打开所在文件夹", kind: "openFolder", target: summary.dir },
-            duration: 9000,
-          });
-        }
-      } catch (err) {
-        const message = describeError(err);
-        set({ exportError: message, exportRunning: false, exportCancelling: false });
-        get().pushToast({ tone: "error", title: "导出失败", message, duration: 8000 });
-      }
-    },
-
-    async retryFailedExport() {
-      const s = get();
-      const last = s.lastExportRequest;
-      const summary = s.exportSummary;
-      if (!last || !summary || s.exportRunning) return;
-      const failedPaths = new Set(summary.items.filter((it) => !it.success && !it.skipped).map((it) => it.sourcePath));
-      const retryItems = last.items.filter((it) => failedPaths.has(it.path));
-      if (retryItems.length === 0) return;
-      await get().runExport(retryItems);
-    },
-
-    async copyActiveToClipboard() {
-      const s = get();
-      const photo = activePhotoOf(s);
-      if (!photo || !s.template || s.clipboardBusy) return;
-      set({ clipboardBusy: true });
-      try {
-        await bridge.copyPhotoToClipboard(photo.path, buildSceneRequest(s, photo, false), 2560);
-        get().pushToast({
-          tone: "success",
-          title: "成品已复制到剪贴板",
-          message: "长边不超过 2560 px，可直接粘贴到微信、聊天窗口或图像软件。",
-          duration: 3600,
-        });
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "复制到剪贴板失败", message: describeError(err), duration: 6000 });
-      } finally {
-        set({ clipboardBusy: false });
-      }
-    },
-
-    async pasteFromClipboard() {
-      const s = get();
-      if (s.importing || s.clipboardBusy) return;
-      set({ clipboardBusy: true });
-      try {
-        const info = await bridge.readClipboardImage();
-        const current = get();
-        if (!current.photos.some((p) => p.path === info.path)) {
-          set({ photos: [...current.photos, info], activePath: info.path });
-        } else {
-          set({ activePath: info.path });
-        }
-        void get().loadThumbnails([info.path]);
-        get().pushToast({
-          tone: "success",
-          title: "已粘贴剪贴板图片",
-          message: info.fileName,
-          duration: 3200,
-        });
-      } catch (err) {
-        get().pushToast({ tone: "warning", title: "未粘贴图片", message: describeError(err), duration: 5200 });
-      } finally {
-        set({ clipboardBusy: false });
-      }
-    },
-
-    async cancelExport() {
-      if (!get().exportRunning) return;
-      set({ exportCancelling: true });
-      try {
-        await bridge.cancelExport();
-      } catch (err) {
-        set({ exportCancelling: false });
-        get().pushToast({ tone: "error", title: "取消导出失败", message: describeError(err) });
-      }
-    },
-
-    setExportProgress(progress) {
-      set({ exportProgress: progress });
-    },
-
-    async saveAsTemplate(name) {
-      const s = get();
-      if (!s.template) return false;
-      const trimmed = name.trim();
-      if (!trimmed) {
-        get().pushToast({ tone: "warning", title: "请输入模板名称" });
-        return false;
-      }
-      try {
-        const base = s.template;
-        const template = makeCustomTemplate(base, trimmed, s.params);
-        const previewPng = await capturePreviewPng(s);
-        const saved = await bridge.saveUserTemplate({ template, previewPng });
-        await get().refreshTemplates();
-        const params = defaultParams(saved);
-        if (saved.id === "cinema-black" && !s.barsUnlinked) params.bottomBarRatio = params.barRatio;
-        pushStandaloneHistory({
-          templateId: saved.id,
-          template: saved,
-          params,
-          barsUnlinked: false,
-        }, `保存模板：${saved.name}`);
-        get().pushToast({
-          tone: "success",
-          title: `已保存为我的模板「${saved.name}」`,
-          duration: 3600,
-        });
-        return true;
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "保存模板失败", message: describeError(err), duration: 7000 });
-        return false;
-      }
-    },
-
-    async saveCurrentTemplate() {
-      const s = get();
-      if (!s.template) return false;
-      if (s.templates.find((t) => t.template.id === s.templateId)?.builtin) return get().saveAsTemplate(s.template.name);
-      try {
-        const updated = makeCustomTemplate(s.template, s.template.name, s.params, s.template.id);
-        let previewPng: number[] | null = null;
-        try {
-          previewPng = await capturePreviewPng(s);
-        } catch {
-          previewPng = null;
-        }
-        const saved = await bridge.saveUserTemplate({ template: updated, previewPng });
-        await get().refreshTemplates();
-        const params = defaultParams(saved);
-        if (saved.id === "cinema-black" && !s.barsUnlinked) params.bottomBarRatio = params.barRatio;
-        pushStandaloneHistory({ template: saved, params }, "保存模板修改");
-        get().pushToast({ tone: "success", title: `已保存模板「${saved.name}」`, duration: 3200 });
-        return true;
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "保存模板失败", message: describeError(err), duration: 7000 });
-        return false;
-      }
-    },
-
-    async renameUserTemplate(id, newName) {
-      const trimmed = newName.trim();
-      if (!trimmed) {
-        get().pushToast({ tone: "warning", title: "模板名称不能为空" });
-        return false;
-      }
-      try {
-        const updated = await bridge.renameUserTemplate(id, trimmed);
-        await get().refreshTemplates();
-        set((s) => (s.templateId === id ? { template: { ...s.template as Template, name: updated.name } } : {}));
-        get().pushToast({ tone: "success", title: `已重命名为「${updated.name}」`, duration: 3000 });
-        return true;
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "重命名失败", message: describeError(err) });
-        return false;
-      }
-    },
-
-    async deleteUserTemplate(id) {
-      const s = get();
-      const entry = s.templates.find((t) => t.template.id === id);
-      if (entry?.builtin) {
-        get().pushToast({ tone: "warning", title: "内置模板不可删除" });
-        return false;
-      }
-      try {
-        await bridge.deleteUserTemplate(id);
-        await get().refreshTemplates();
-        if (get().templateId === id) {
-          const fallback = get().templates.find((t) => t.template.id === "blur-frame") ?? get().templates[0];
-          if (fallback) {
-            const template = cloneTemplate(fallback.template);
-            const ts = templateTextStyle(template);
-            const applied = applyTemplateToStyle(template);
-            set((st) => ({
-              templateId: template.id,
-              template,
-              params: applied.params,
-              barsUnlinked: false,
-              textFont: st.fontCustomized ? st.textFont : { ...ts.font, fallback: [...ts.font.fallback] },
-              textColor: st.colorCustomized ? st.textColor : ts.color,
-              past: [],
-              future: [],
-              dragBefore: null,
-            }));
-          }
-        }
-        get().pushToast({ tone: "success", title: "已删除模板", duration: 3000 });
-        return true;
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "删除模板失败", message: describeError(err) });
-        return false;
-      }
-    },
-
-    async importTemplates(paths) {
-      if (paths.length === 0) return;
-      try {
-        const results = await bridge.importTemplateFiles(paths);
-        await get().refreshTemplates();
-        const ok = results.filter((r) => r.ok);
-        const bad = results.filter((r) => !r.ok);
-        if (ok.length > 0) {
-          get().pushToast({
-            tone: "success",
-            title: `已导入 ${ok.length} 个模板`,
-            message: ok.map((r) => r.template?.name).filter(Boolean).join("、"),
-            duration: 4200,
-          });
-        }
-        if (bad.length > 0) {
-          get().pushToast({
-            tone: "error",
-            title: `${bad.length} 个模板未能导入`,
-            message: bad.map((r) => `${r.path.split(/[\\/]/).pop()}：${r.error ?? "未知错误"}`).join("；"),
-            duration: 8000,
-          });
-        }
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "导入模板失败", message: describeError(err) });
-      }
-    },
-
-    async exportTemplate(id, dest) {
-      try {
-        const finalPath = await bridge.exportTemplateFile(id, dest);
-        get().pushToast({
-          tone: "success",
-          title: "模板已导出",
-          message: finalPath,
-          action: { label: "在文件夹中显示", kind: "revealFile", target: finalPath },
-          duration: 6000,
-        });
-      } catch (err) {
-        get().pushToast({ tone: "error", title: "导出模板失败", message: describeError(err) });
-      }
-    },
+    ...createEditorSlice(sliceDeps),
+    ...createHistorySlice(sliceDeps),
+    ...createPhotosSlice(sliceDeps),
+    ...createPreviewSlice(sliceDeps),
+    ...createExportSlice(sliceDeps),
+    ...createTemplateSlice(sliceDeps),
+    ...createSettingsSlice(sliceDeps),
   };
 });
-
-function bottomSpecClamp(template: Template, value: number): number {
-  const spec = template.params.bottomBarRatio;
-  return spec ? clampParam(spec, value) : value;
-}
-
-function normalizeHex(hex: string): string {
-  let h = hex.trim();
-  if (!h.startsWith("#")) h = `#${h}`;
-  if (/^#[0-9a-fA-F]{6}$/.test(h)) return h.toUpperCase();
-  if (/^#[0-9a-fA-F]{3}$/.test(h)) {
-    const r = h[1];
-    const g = h[2];
-    const b = h[3];
-    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
-  }
-  return "#FFFFFF";
-}
 
 export function buildExportRequestFromState(s: AppState): ExportRequest | null {
   if (!s.template || s.photos.length === 0) return null;

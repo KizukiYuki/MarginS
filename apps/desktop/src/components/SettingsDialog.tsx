@@ -1,15 +1,17 @@
-import { FolderOpen, Info, Monitor, Moon, Palette, RotateCcw, Settings2, Sun } from "lucide-react";
-import { useState } from "react";
+import { FolderOpen, Info, Keyboard, Monitor, Moon, Palette, RotateCcw, Settings2, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
 import { bridge, describeError } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type { ThemeMode, UiFontScale } from "../types";
+import ShortcutsSection from "./ShortcutsSection";
 import { Modal, SegmentedControl, SettingRow, Slider, Switch } from "./ui";
 
-type SettingsSection = "general" | "appearance" | "about";
+type SettingsSection = "general" | "appearance" | "shortcuts" | "about";
 
 const SECTIONS: { value: SettingsSection; label: string; icon: React.ReactNode }[] = [
   { value: "general", label: "通用", icon: <Settings2 size={14} /> },
   { value: "appearance", label: "外观", icon: <Palette size={14} /> },
+  { value: "shortcuts", label: "快捷键", icon: <Keyboard size={14} /> },
   { value: "about", label: "关于", icon: <Info size={14} /> },
 ];
 
@@ -79,6 +81,17 @@ export default function SettingsDialog() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [section, setSection] = useState<SettingsSection>("general");
+  const onboardingDismissed = useAppStore((s) => s.onboardingDismissed);
+  const setOnboardingNoRemind = useAppStore((s) => s.setOnboardingNoRemind);
+  const startOnboarding = useAppStore((s) => s.startOnboarding);
+
+  useEffect(() => {
+    if (!open) useAppStore.getState().setRecordingActionId(null);
+  }, [open]);
+
+  useEffect(() => {
+    useAppStore.getState().setRecordingActionId(null);
+  }, [section]);
 
   const openFolder = async (path: string) => {
     if (!path) return;
@@ -147,6 +160,25 @@ export default function SettingsDialog() {
                   onCheckedChange={(v) => void setRestorePhotosOnLaunch(v)}
                   ariaLabel="启动时恢复上次照片"
                 />
+              }
+            />
+            <SettingRow
+              title="使用提示"
+              description="首次启动时显示指向性操作引导；关闭后不再自动弹出。"
+              control={
+                <>
+                  <Switch checked={!onboardingDismissed} onCheckedChange={(v) => setOnboardingNoRemind(!v)} ariaLabel="开启自动提示" />
+                  <button
+                    type="button"
+                    className="btn-secondary min-h-[28px] px-3 text-ui-caption"
+                    onClick={() => {
+                      closeSettings();
+                      window.setTimeout(() => startOnboarding(true), 0);
+                    }}
+                  >
+                    立即查看
+                  </button>
+                </>
               }
             />
             <div className="rounded-xl border border-line/70 bg-surface-app/40 px-3.5 py-3 text-ui-caption leading-relaxed text-content-muted">
@@ -233,6 +265,8 @@ export default function SettingsDialog() {
             </div>
           </div>
         ) : null}
+
+        {section === "shortcuts" ? <ShortcutsSection /> : null}
 
         {section === "about" ? (
           <div className="space-y-4">

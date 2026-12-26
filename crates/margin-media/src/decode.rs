@@ -60,6 +60,8 @@ pub struct PhotoInfo {
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_bit_depth: Option<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,7 +209,14 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<DecodedPhoto, MediaError> {
         std::fs::metadata(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
     let bytes =
         std::fs::read(path).map_err(|e| MediaError::Io(format!("{}：{e}", path.display())))?;
-    let decoded = decode_bytes_with_hint(&bytes, Some(path))?;
+    let mut decoded = decode_bytes_with_hint(&bytes, Some(path))?;
+    let png_bit_depth = if decoded.format == ImageFormat::Png && bytes.len() > 24 && &bytes[12..16] == b"IHDR" { Some(bytes[24]) } else { None };
+    if png_bit_depth == Some(16) {
+        let w = "16-bit 源图当前按 8-bit 处理（导出可能有细微色带）".to_string();
+        if !decoded.warnings.contains(&w) {
+            decoded.warnings.push(w);
+        }
+    }
     let modified_ms = meta
         .modified()
         .ok()
@@ -232,6 +241,7 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<DecodedPhoto, MediaError> {
         has_alpha: decoded.has_alpha,
         warnings: decoded.warnings,
         thumbnail_path: None,
+        source_bit_depth: if matches!(decoded.format, ImageFormat::Jpeg) { Some(8) } else { png_bit_depth },
     };
     Ok(DecodedPhoto {
         info,
@@ -598,6 +608,7 @@ fn finish_proxy(
         has_alpha: false,
         warnings,
         thumbnail_path: None,
+        source_bit_depth: Some(8),
     };
     Ok((info, pixels, pw, ph))
 }

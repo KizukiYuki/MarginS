@@ -55,3 +55,15 @@ export async function pickSaveTemplatePath(defaultName: string): Promise<string 
   });
   return result ?? null;
 }
+
+
+export async function pickLogoImage(): Promise<string | null> {
+  if (!ensureTauri()) return null;
+  const result = await open({
+    multiple: false,
+    title: "选择自定义水印图片（PNG / JPG）",
+    filters: [{ name: "水印图片 (PNG / JPG)", extensions: ["png", "jpg", "jpeg"] }],
+  });
+  if (!result) return null;
+  return Array.isArray(result) ? result[0] ?? null : result;
+}

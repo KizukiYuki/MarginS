@@ -4,6 +4,7 @@ import { AlertTriangle, Loader2, RefreshCw, UploadCloud } from "lucide-react";
 import { useEffect, useRef } from "react";
 import iconUrl from "./assets/icon.png";
 import CanvasStage from "./components/CanvasStage";
+import CoachMarks from "./components/CoachMarks";
 import EmptyState from "./components/EmptyState";
 import ExitConfirmDialog from "./components/ExitConfirmDialog";
 import ExportPanel from "./components/ExportPanel";
@@ -18,6 +19,8 @@ import { applyAppearance, subscribeSystemAppearance } from "./lib/appearance";
 import { isTauriRuntime } from "./lib/bridge";
 import { initCloseGuard, requestClose } from "./lib/closeGuard";
 import { pickFolder, pickPhotos } from "./lib/dialogs";
+import { invertCropRatio } from "./lib/cropGeometry";
+import { getEffectiveBindings, resolveShortcut, type ShortcutScope } from "./lib/shortcuts";
 import { useAppStore } from "./store/useAppStore";
 import type { ExportProgress } from "./types";
 
@@ -176,107 +179,117 @@ export default function App() {
     };
   }, []);
 
-  // Global shortcuts. Text inputs keep their native editing shortcuts.
+  // Global shortcuts via the shortcut registry. Text inputs keep native editing shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const editing = isEditableTarget(e.target);
-      const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
       const store = useAppStore.getState();
-      if (!store.hydrated) return;
-      if (store.exitConfirmOpen) return;
+      if (!store.hydrated || store.exitConfirmOpen) return;
+      if (store.recordingActionId != null) return;
 
-      if (store.cropDraft && !mod) {
-        if (key === "escape") {
+      const editing = isEditableTarget(e.target);
+      const anyModal = store.galleryOpen || store.exportOpen || store.settingsOpen || store.exitConfirmOpen;
+
+      // Fixed Enter/Esc for crop drafts, unified here (CropOverlay does not duplicate them).
+      if (store.cropDraft && !anyModal && !editing && !store.onboardingActive) {
+        if (e.key === "Escape") {
           e.preventDefault();
           store.cancelCropDraft();
           return;
         }
-        if (key === "enter" && !editing) {
+        if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           store.commitCropDraft();
           return;
         }
       }
 
-      if (mod && key === ",") {
-        e.preventDefault();
-        store.toggleSettings();
-        return;
-      }
-      if (mod && key === "w") {
-        e.preventDefault();
-        if (store.activePath && store.photos.length > 0) {
-          void store.closeActivePhoto();
-        } else {
-          requestClose();
-        }
-        return;
-      }
-      if (mod && key === "o") {
-        e.preventDefault();
-        if (e.shiftKey) {
-          void pickFolder().then((folder) => {
-            if (folder) void useAppStore.getState().importPaths([folder]);
-          });
-        } else {
+      const scopes: ShortcutScope[] = store.cropDraft && !anyModal ? ["global", "canvas", "crop"] : ["global"];
+      if (!anyModal) scopes.push("canvas");
+      const effective = getEffectiveBindings(store.shortcutOverrides);
+      const def = resolveShortcut(e, effective, scopes, store.shortcutOverrides);
+      if (!def) return;
+
+      // Editing guard: only global actions (settings, import, close, export) may fire in text inputs.
+      if (editing && def.scope !== "global") return;
+
+      const modalAllowed = !anyModal || def.id === "settings.open" || def.id === "file.closePhoto";
+      if (!modalAllowed) return;
+
+      switch (def.id) {
+        case "settings.open":
+          e.preventDefault();
+          store.toggleSettings();
+          return;
+        case "file.closePhoto":
+          e.preventDefault();
+          if (store.activePath && store.photos.length > 0) void store.closeActivePhoto();
+          else requestClose();
+          return;
+        case "file.importPhotos":
+          e.preventDefault();
           void pickPhotos().then((paths) => {
             if (paths.length) void useAppStore.getState().importPaths(paths);
           });
+          return;
+        case "file.importFolder":
+          e.preventDefault();
+          void pickFolder().then((folder) => {
+            if (folder) void useAppStore.getState().importPaths([folder]);
+          });
+          return;
+        case "export.open":
+          e.preventDefault();
+          if (store.photos.length > 0) store.openExportPanel();
+          return;
+        case "clipboard.pasteImage":
+          e.preventDefault();
+          void store.pasteFromClipboard();
+          return;
+        case "edit.undo":
+          e.preventDefault();
+          store.undo();
+          return;
+        case "edit.redo":
+          e.preventDefault();
+          store.redo();
+          return;
+        case "view.zoomIn":
+          e.preventDefault();
+          store.stepZoom(1.25);
+          return;
+        case "view.zoomOut":
+          e.preventDefault();
+          store.stepZoom(1 / 1.25);
+          return;
+        case "view.fit":
+          e.preventDefault();
+          store.setFitView();
+          return;
+        case "view.actualSize":
+          e.preventDefault();
+          store.setActualSize();
+          return;
+        case "photo.remove":
+          e.preventDefault();
+          if (store.activePath) store.removePhoto(store.activePath);
+          return;
+        case "crop.toggle":
+          e.preventDefault();
+          if (store.cropDraft) store.commitCropDraft();
+          else if (store.activePath && !anyModal) store.enterCrop();
+          return;
+        case "crop.swapRatio": {
+          if (!store.cropDraft || anyModal) return;
+          e.preventDefault();
+          const photo = store.photos.find((p) => p.path === store.cropDraft!.path);
+          const sw = photo?.width ?? 1;
+          const sh = photo?.height ?? 1;
+          const patch = invertCropRatio(store.cropDraft.draft, sw, sh, sw / sh);
+          store.updateCropDraft({ ...store.cropDraft.draft, ...patch });
+          return;
         }
-        return;
-      }
-      if (mod && key === "e") {
-        e.preventDefault();
-        if (useAppStore.getState().photos.length > 0) useAppStore.getState().openExportPanel();
-        return;
-      }
-      if (mod && key === "v" && !editing) {
-        e.preventDefault();
-        void store.pasteFromClipboard();
-        return;
-      }
-      if (store.galleryOpen || store.exportOpen || store.settingsOpen || store.exitConfirmOpen) return;
-
-      if (mod && key === "z" && !e.shiftKey) {
-        if (editing) return;
-        e.preventDefault();
-        store.undo();
-        return;
-      }
-      if ((mod && key === "y") || (mod && e.shiftKey && key === "z")) {
-        if (editing) return;
-        e.preventDefault();
-        store.redo();
-        return;
-      }
-      if (mod && (key === "=" || key === "+" || key === "-")) {
-        if (editing) return;
-        e.preventDefault();
-        store.stepZoom(key === "-" ? 1 / 1.25 : 1.25);
-        return;
-      }
-      if (editing) return;
-      if (key === "r" && !mod) {
-        e.preventDefault();
-        if (store.cropDraft) store.commitCropDraft();
-        else store.enterCrop();
-        return;
-      }
-      if (e.key === "Delete" && store.activePath) {
-        e.preventDefault();
-        store.removePhoto(store.activePath);
-        return;
-      }
-      if (e.key === "0") {
-        if (mod) e.preventDefault();
-        store.setFitView();
-        return;
-      }
-      if (e.key === "1") {
-        if (mod) e.preventDefault();
-        store.setActualSize();
-        return;
+        default:
+          return;
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -308,6 +321,7 @@ export default function App() {
       <SettingsDialog />
       <ExitConfirmDialog />
       <ToastStack />
+      <CoachMarks />
       <PersistenceBridge />
 
       {dragActive ? (

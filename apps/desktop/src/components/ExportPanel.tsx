@@ -13,6 +13,7 @@ import {
 import { bridge, describeError } from "../lib/bridge";
 import { pickExportDir } from "../lib/dialogs";
 import { formatBytes, formatMs, formatRemaining } from "../lib/templates";
+import { describeExportTarget, resolveExportScopePhotos } from "../lib/workflow";
 import {
   activePhotoOf,
   EXPORT_PRESETS,
@@ -57,6 +58,12 @@ export default function ExportPanel() {
   const namingTemplate = useAppStore((s) => s.namingTemplate);
   const exportScope = useAppStore((s) => s.exportScope);
   const photoFilter = useAppStore((s) => s.photoFilter);
+  const selectedPaths = useAppStore((s) => s.selectedPaths);
+  const exportDirStrategy = useAppStore((s) => s.exportDirStrategy);
+  const exportSubdirName = useAppStore((s) => s.exportSubdirName);
+  const setExportDirStrategy = useAppStore((s) => s.setExportDirStrategy);
+  const setExportSubdirName = useAppStore((s) => s.setExportSubdirName);
+  const defaultExportDir = useAppStore((s) => s.appInfo?.defaultExportDir ?? "");
   const preserveCamera = useAppStore((s) => s.preserveCamera);
   const preserveCopyright = useAppStore((s) => s.preserveCopyright);
   const exportRunning = useAppStore((s) => s.exportRunning);
@@ -83,8 +90,11 @@ export default function ExportPanel() {
   const cancelExport = useAppStore((s) => s.cancelExport);
   const copyActiveToClipboard = useAppStore((s) => s.copyActiveToClipboard);
 
-  const filteredCount = filterPhotosForScope(photos, photoFilter, compositions).length;
-  const scopeCount = exportScope === "active" ? (activePath ? 1 : 0) : exportScope === "filtered" ? filteredCount : photos.length;
+  const filteredPhotos = filterPhotosForScope(photos, photoFilter, compositions);
+  const filteredCount = filteredPhotos.length;
+  const scopedPhotos = resolveExportScopePhotos(photos, exportScope, { activePath, selectedPaths, filtered: filteredPhotos });
+  const scopeCount = scopedPhotos.length;
+  const hasExportTarget = exportDirStrategy === "photoSubdir" || Boolean(exportDir.trim() || defaultExportDir);
   const showProgress = exportRunning || exportSummary !== null;
   const processed = exportProgress
     ? Math.min(exportProgress.total, exportProgress.successCount + exportProgress.failedCount + exportProgress.skippedCount)
@@ -171,7 +181,7 @@ export default function ExportPanel() {
             <button
               type="button"
               className="btn-primary min-w-[144px]"
-              disabled={exportRunning || scopeCount === 0 || !exportDir.trim()}
+              disabled={exportRunning || scopeCount === 0 || !hasExportTarget}
               onClick={() => void runExport()}
             >
               导出 {scopeCount} 张
@@ -301,11 +311,12 @@ export default function ExportPanel() {
 
           <div>
             <div className="field-label">导出范围</div>
-            <div className="grid grid-cols-3 border border-line-strong">
+            <div className="grid grid-cols-2 gap-px border border-line-strong bg-line">
               {(
                 [
                   { value: "all" as ExportScope, label: `全部照片（${photos.length}）` },
                   { value: "filtered" as ExportScope, label: `筛选结果（${filteredCount}）` },
+                  { value: "selected" as ExportScope, label: `仅选中照片（${selectedPaths.length}）` },
                   { value: "active" as ExportScope, label: "仅当前这一张" },
                 ]
               ).map((opt) => (
@@ -314,7 +325,7 @@ export default function ExportPanel() {
                   type="button"
                   onClick={() => setExportScope(opt.value)}
                   className={`px-3 py-2.5 text-ui-small transition-colors ${
-                    exportScope === opt.value ? "bg-accent font-semibold text-on-accent" : "text-content-secondary hover:bg-surface-panel"
+                    exportScope === opt.value ? "bg-accent font-semibold text-on-accent" : "bg-surface-app text-content-secondary hover:bg-surface-panel"
                   }`}
                 >
                   {opt.label}
@@ -485,6 +496,34 @@ export default function ExportPanel() {
 
           <div>
             <div className="field-label">导出位置与快速分享</div>
+            <div className="mb-3 grid grid-cols-2 gap-px border border-line-strong bg-line">
+              {([["fixed", "固定导出目录"], ["photoSubdir", "原图同级子文件夹"]] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setExportDirStrategy(val)}
+                  className={`px-3 py-2 text-ui-small ${exportDirStrategy === val ? "bg-accent font-semibold text-on-accent" : "bg-surface-app text-content-secondary"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {exportDirStrategy === "photoSubdir" ? (
+              <div className="mb-3 flex items-center gap-3 border border-line bg-surface-panel px-3 py-2">
+                <span className="text-ui-small text-content-secondary">子文件夹名</span>
+                <input
+                  type="text"
+                  className="field w-40"
+                  value={exportSubdirName}
+                  onChange={(e) => setExportSubdirName(e.target.value)}
+                  placeholder="framed"
+                  aria-label="原图同级子文件夹名"
+                />
+                <span className="min-w-0 flex-1 truncate text-ui-caption text-content-muted" title={describeExportTarget(exportDirStrategy, exportDir, exportSubdirName, defaultExportDir)}>
+                  {describeExportTarget(exportDirStrategy, exportDir, exportSubdirName, defaultExportDir)}
+                </span>
+              </div>
+            ) : null}
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1 truncate border border-line bg-surface-panel px-3 py-3 font-mono text-ui-caption text-content-secondary" title={exportDir}>
                 {exportDir || "尚未选择导出文件夹"}
@@ -513,7 +552,7 @@ export default function ExportPanel() {
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-ui-small text-content-secondary">固定输出 sRGB 色彩空间</div>
-                  <div className="mt-0.5 text-ui-caption text-content-faint">广色域输入已自动转换；始终不写入 GPS 位置。</div>
+                  <div className="mt-0.5 text-ui-caption text-content-faint">广色域输入自动转 sRGB 并嵌入 sRGB ICC（JPEG APP2 / PNG iCCP）；始终不写入 GPS。</div>
                 </div>
                 <span className="chip-muted">
                   <ShieldCheck size={11} /> 已保护

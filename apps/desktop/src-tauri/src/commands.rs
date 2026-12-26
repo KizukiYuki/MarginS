@@ -286,6 +286,7 @@ fn state_file_path(state: &AppState, name: &str) -> Result<PathBuf, String> {
     match name {
         "settings" => Ok(state.paths.settings_path.clone()),
         "session" => Ok(state.paths.session_path.clone()),
+        "presets" => Ok(state.paths.data_dir.join("presets.json")),
         _ => Err(format!("未知的状态文件 `{name}`")),
     }
 }
@@ -358,4 +359,33 @@ pub async fn reveal_file(file: String) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("定位文件任务失败：{e}"))?
+}
+
+
+#[tauri::command]
+pub async fn set_custom_logo(app: AppHandle, path: String) -> Result<crate::image_assets::CustomLogoInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.image_assets.import_custom_logo(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("设置自定义水印任务失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn clear_custom_logo(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().image_assets.clear_custom_logo()
+    })
+    .await
+    .map_err(|e| format!("清除自定义水印任务失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn get_custom_logo(app: AppHandle) -> Result<Option<crate::image_assets::CustomLogoInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(app.state::<AppState>().image_assets.custom_logo_info())
+    })
+    .await
+    .map_err(|e| format!("读取自定义水印任务失败：{e}"))?
 }

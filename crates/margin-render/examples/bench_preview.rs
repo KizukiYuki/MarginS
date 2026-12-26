@@ -1,6 +1,7 @@
 //! Preview latency benchmark (P0): 100 consecutive interactive frames on a
 //! 42MP JPG through the same SceneRenderer path used by the Tauri preview
-//! worker. Reports p50/p95 of raster + GPU + readback + JPEG encode.
+//! worker. Reports p50/p95 of raster + GPU + readback + lossless PNG encode
+//! (matching production preview; set MARGINS_BENCH_ENCODE=jpeg for JPEG comparison).
 //!
 //! Usage:
 //!   cargo run --release -p margin-render --example bench_preview -- <input> [template] [frames]
@@ -70,6 +71,9 @@ fn main() {
             composition: Default::default(),
             preview: true,
             max_dimension: Some(200_000),
+            text_layers: Default::default(),
+            brand_logo: None,
+            custom_logo: None,
         };
         let layout = solve_scene(&req).expect("solve");
         let (tw, th) = fit_preview_size(layout.canvas.width, layout.canvas.height, 1280, 720);
@@ -83,9 +87,10 @@ fn main() {
                 target_height: th,
                 cover_bitmap: None,
                 preview: true,
+                image_bitmaps: None,
             })
             .expect("render");
-        let png_mode = std::env::var_os("MARGINS_BENCH_ENCODE").map(|v| v == "png").unwrap_or(false);
+        let png_mode = std::env::var_os("MARGINS_BENCH_ENCODE").map(|v| v != "jpeg").unwrap_or(true);
         let jpeg = if png_mode {
             margin_render::encode::encode_export_with_quality(
                 &out.rgba,

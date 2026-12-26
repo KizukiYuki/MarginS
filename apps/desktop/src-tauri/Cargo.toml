@@ -1,6 +1,6 @@
 [package]
 name = "margins"
-version = "0.1.5"
+version = "0.2.0"
 description = "MarginS — 相机照片边框与署名工具"
 authors = ["MarginS"]
 edition = "2021"
@@ -34,3 +34,6 @@ margin-domain = { path = "../../../crates/margin-domain" }
 margin-media = { path = "../../../crates/margin-media" }
 margin-render = { path = "../../../crates/margin-render" }
 margin-io = { path = "../../../crates/margin-io" }
+
+[dev-dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

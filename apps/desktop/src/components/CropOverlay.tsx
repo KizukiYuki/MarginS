@@ -1,13 +1,19 @@
-import { Check, Eye, EyeOff, RotateCcw, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight, Check, Eye, EyeOff, RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  CROP_PRESETS,
+  applyCropPreset,
   computeCropWindow,
+  getActivePresetKey,
   handleResizeCropComposition,
+  invertCropRatio,
   normalizeAngle,
-  snapAngle,
 } from "../lib/cropGeometry";
 import { sourcePointToWindowUv } from "../lib/cropGeometry";
+import { useShortcutLabel } from "../lib/useShortcutLabel";
 import type { Composition, RectF } from "../types";
+import { AngleDial } from "./AngleDial";
+import CropDimmingMask, { computeHoleRect } from "./CropDimmingMask";
 import { Tooltip } from "./ui";
 
 export interface CropOverlayProps {
@@ -32,114 +38,36 @@ interface HandleDrag {
   startOffset: [number, number];
 }
 
-function formatAngle(a: number): string {
-  const norm = Math.abs(a) < 0.05 ? 0 : a;
-  return `${norm > 0 ? "+" : ""}${norm.toFixed(1)}°`;
-}
-
 export default function CropOverlay(props: CropOverlayProps) {
   const { active, composition, frame, viewport, imgRect, naturalCanvas } = props;
   const [shouldRender, setShouldRender] = useState(active);
   const [interacting, setInteracting] = useState(false);
   const [showOriginal, setShowOriginal] = useState(true);
-  const [span, setSpan] = useState(() => Math.max(45, Math.ceil(Math.abs(composition.angle ?? 0) / 90) * 45 + 45));
   const [handleDrag, setHandleDrag] = useState<HandleDrag | null>(null);
-
-  const sliderRef = useRef<HTMLDivElement>(null);
-  const sliderDragRef = useRef<{ pointerId: number; startX: number; startAngle: number } | null>(null);
-  const wheelTimerRef = useRef<number | null>(null);
-  const latestRef = useRef({
-    composition,
-    onChange: props.onChange,
-    onCancel: props.onCancel,
-    onCommit: props.onCommit,
-    active,
-  });
-  latestRef.current = {
-    composition,
-    onChange: props.onChange,
-    onCancel: props.onCancel,
-    onCommit: props.onCommit,
-    active,
-  };
+  const cropLabel = useShortcutLabel("crop.toggle");
+  const swapLabel = useShortcutLabel("crop.swapRatio");
 
   useEffect(() => {
     let timer: number | undefined;
     if (active) {
       setShouldRender(true);
       const raf = window.requestAnimationFrame(() => setInteracting(false));
-      return () => {
-        window.cancelAnimationFrame(raf);
-      };
-    } else {
-      setInteracting(false);
-      timer = window.setTimeout(() => setShouldRender(false), 190);
+      return () => window.cancelAnimationFrame(raf);
     }
+    setInteracting(false);
+    timer = window.setTimeout(() => setShouldRender(false), 190);
     return () => window.clearTimeout(timer);
   }, [active]);
 
-  useEffect(() => {
-    const absAngle = Math.abs(composition.angle ?? 0);
-    if (absAngle > span - 0.5) {
-      setSpan((prev) => Math.max(prev + 90, Math.ceil(absAngle / 45) * 45));
-    }
-  }, [composition.angle, span]);
-
-  // Non-passive wheel handler for ±0.1° fine steps.
-  useEffect(() => {
-    const el = sliderRef.current;
-    if (!el || !shouldRender) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const step = e.deltaY < 0 ? 0.1 : -0.1;
-      const cur = latestRef.current.composition.angle ?? 0;
-      latestRef.current.onChange({ angle: snapAngle(normalizeAngle(cur + step)) });
-      setInteracting(true);
-      if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
-      wheelTimerRef.current = window.setTimeout(() => setInteracting(false), 220);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
-    };
-  }, [shouldRender]);
-
-  // Escape / Enter crop-level shortcuts (capture phase so they win over canvas view shortcuts).
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        latestRef.current.onCancel();
-      } else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
-        const target = e.target as HTMLElement | null;
-        if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        latestRef.current.onCommit();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [active]);
-
-  const hole = useMemo(() => {
-    if (!frame || naturalCanvas.width <= 0 || naturalCanvas.height <= 0) return null;
-    const sx = imgRect.width / naturalCanvas.width;
-    const sy = imgRect.height / naturalCanvas.height;
-    return { x: imgRect.left + frame.x * sx, y: imgRect.top + frame.y * sy, w: frame.w * sx, h: frame.h * sy };
-  }, [frame, imgRect, naturalCanvas]);
+  const hole = useMemo(
+    () => computeHoleRect(frame, imgRect, naturalCanvas),
+    [frame, imgRect, naturalCanvas],
+  );
 
   if (!shouldRender || viewport.w <= 0 || !hole) return null;
 
   const angle = normalizeAngle(composition.angle ?? 0);
   const dimAlpha = interacting ? 0.45 : 0.2;
-  const outerPath = `M 0 0 H ${viewport.w} V ${viewport.h} H 0 Z`;
-  const holePath = `M ${hole.x} ${hole.y} H ${hole.x + hole.w} V ${hole.y + hole.h} H ${hole.x} Z`;
-
   const winGeom = computeCropWindow(props.sourceWidth, props.sourceHeight, props.defaultRatio, composition);
   const originalCorners: [number, number][] = [
     [0, 0],
@@ -151,29 +79,19 @@ export default function CropOverlay(props: CropOverlayProps) {
     return [hole.x + u * hole.w, hole.y + v * hole.h] as [number, number];
   });
 
-  const ticks: { pos: number; value: number; major: boolean }[] = [];
-  const step = span <= 60 ? 5 : span <= 135 ? 15 : 30;
-  for (let v = -span; v <= span; v += step) {
-    const pos = ((v + span) / (2 * span)) * 100;
-    ticks.push({ pos, value: v, major: v % (step * 3) === 0 || v === 0 });
-  }
-
-  const activePresetKey = (() => {
-    if (composition.cropRatio == null) return "default";
-    const orig = props.sourceWidth / props.sourceHeight;
-    const r = composition.cropRatio;
-    if (Math.abs(r - orig) < 1e-4) return "original";
-    const list: [string, number][] = [["1:1", 1], ["4:3", 4 / 3], ["3:4", 3 / 4], ["16:9", 16 / 9], ["9:16", 9 / 16]];
-    for (const [k, pr] of list) if (Math.abs(r - pr) < 1e-4) return k;
-    return "free";
-  })();
-
+  const activePresetKey = getActivePresetKey(composition, props.sourceWidth, props.sourceHeight);
+  const effRatio = winGeom.ratio;
+  const swapDisabled = Math.abs(effRatio - 1) < 1e-6;
   const cornerOffsets: Array<[number, number]> = [
     [hole.x, hole.y],
     [hole.x + hole.w, hole.y],
     [hole.x + hole.w, hole.y + hole.h],
     [hole.x, hole.y + hole.h],
   ];
+
+  const applyPresetToDraft = (key: string) => {
+    props.onChange(applyCropPreset(composition, key, props.sourceWidth, props.sourceHeight));
+  };
 
   return (
     <div
@@ -184,55 +102,28 @@ export default function CropOverlay(props: CropOverlayProps) {
       }}
       aria-hidden={!active}
     >
-      <svg width={viewport.w} height={viewport.h} className="absolute inset-0 overflow-visible">
-        <path
-          d={`${outerPath} ${holePath}`}
-          fill={`rgba(0, 0, 0, ${dimAlpha})`}
-          fillRule="evenodd"
-          style={{ transition: "fill 140ms ease" }}
-        />
-        {/* Horizon reference dashed line */}
-        <line
-          x1={hole.x}
-          y1={hole.y + hole.h / 2}
-          x2={hole.x + hole.w}
-          y2={hole.y + hole.h / 2}
-          stroke="#1C1917"
-          strokeOpacity={0.45}
-          strokeWidth={2.5}
-          strokeDasharray="8 6"
-        />
-        <line
-          x1={hole.x}
-          y1={hole.y + hole.h / 2}
-          x2={hole.x + hole.w}
-          y2={hole.y + hole.h / 2}
-          stroke="#FAFAF9"
-          strokeOpacity={0.9}
-          strokeWidth={1}
-          strokeDasharray="8 6"
-        />
-        {/* Rule-of-thirds grid */}
-        {[1 / 3, 2 / 3].map((t) => (
-          <g key={t}>
-            <line x1={hole.x + hole.w * t} y1={hole.y} x2={hole.x + hole.w * t} y2={hole.y + hole.h} stroke="#FAFAF9" strokeOpacity={0.45} strokeWidth={1} />
-            <line x1={hole.x} y1={hole.y + hole.h * t} x2={hole.x + hole.w} y2={hole.y + hole.h * t} stroke="#FAFAF9" strokeOpacity={0.45} strokeWidth={1} />
-          </g>
-        ))}
-        {showOriginal ? (
-          <polygon
-            points={originalCorners.map((p) => `${p[0]},${p[1]}`).join(" ")}
-            fill="none"
-            stroke="#A8A29E"
-            strokeWidth={1}
-            strokeDasharray="4 4"
-            strokeOpacity={0.85}
-          />
-        ) : null}
-        <rect x={hole.x} y={hole.y} width={hole.w} height={hole.h} fill="none" stroke="#FAFAF9" strokeWidth={1.5} />
-      </svg>
+      <CropDimmingMask viewport={viewport} hole={hole} alpha={dimAlpha}>
+        <g>
+          {[1 / 3, 2 / 3].map((t) => (
+            <g key={t}>
+              <line x1={hole.x + hole.w * t} y1={hole.y} x2={hole.x + hole.w * t} y2={hole.y + hole.h} stroke="#FAFAF9" strokeOpacity={0.45} strokeWidth={1} />
+              <line x1={hole.x} y1={hole.y + hole.h * t} x2={hole.x + hole.w} y2={hole.y + hole.h * t} stroke="#FAFAF9" strokeOpacity={0.45} strokeWidth={1} />
+            </g>
+          ))}
+          {showOriginal ? (
+            <polygon
+              points={originalCorners.map((p) => `${p[0]},${p[1]}`).join(" ")}
+              fill="none"
+              stroke="#A8A29E"
+              strokeWidth={1}
+              strokeDasharray="4 4"
+              strokeOpacity={0.85}
+            />
+          ) : null}
+          <rect x={hole.x} y={hole.y} width={hole.w} height={hole.h} fill="none" stroke="#FAFAF9" strokeWidth={1.5} />
+        </g>
+      </CropDimmingMask>
 
-      {/* Corner resize handles */}
       {active ? cornerOffsets.map(([x, y], i) => (
         <div
           key={i}
@@ -280,62 +171,76 @@ export default function CropOverlay(props: CropOverlayProps) {
         />
       )) : null}
 
-      {/* Floating crop & straighten console */}
       {active ? (
         <div
           className="pointer-events-auto absolute bottom-5 left-1/2 w-[min(680px,calc(100%-32px))] -translate-x-1/2 border border-line-strong bg-surface-app/95 px-5 pb-4 pt-3.5"
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
+          data-tour="crop-overlay"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { key: "default", label: "默认比例" },
-                  { key: "original", label: "原比例" },
-                  { key: "1:1", label: "1:1" },
-                  { key: "4:3", label: "4:3" },
-                  { key: "3:4", label: "3:4" },
-                  { key: "16:9", label: "16:9" },
-                  { key: "9:16", label: "9:16" },
-                  { key: "free", label: "自由" },
-                ] as const
-              ).map((chip) => {
-                const selected = activePresetKey === chip.key;
-                return (
+          <div className="space-y-1.5 border-b border-line pb-2.5" data-tour="crop-presets">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CROP_PRESETS.filter((p) => p.row === 1).map((chip) => {
+                  const selected = activePresetKey === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className={`border px-2.5 py-1 text-ui-caption transition-colors ${
+                        selected ? "border-accent bg-accent text-on-accent" : "border-line text-content-secondary hover:bg-surface-panel"
+                      }`}
+                      onClick={() => applyPresetToDraft(chip.key)}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1">
+                <Tooltip content={showOriginal ? "隐藏原图边界虚线" : "显示原图边界虚线"}>
                   <button
-                    key={chip.key}
                     type="button"
-                    className={`border px-2.5 py-1 text-ui-caption transition-colors ${
-                      selected ? "border-accent bg-accent text-on-accent" : "border-line text-content-secondary hover:bg-surface-panel"
-                    }`}
-                    onClick={() => {
-                      if (chip.key === "default") props.onChange({ cropRatio: null });
-                      else if (chip.key === "original") props.onChange({ cropRatio: props.sourceWidth / props.sourceHeight });
-                      else if (chip.key === "1:1") props.onChange({ cropRatio: 1 });
-                      else if (chip.key === "4:3") props.onChange({ cropRatio: 4 / 3 });
-                      else if (chip.key === "3:4") props.onChange({ cropRatio: 3 / 4 });
-                      else if (chip.key === "16:9") props.onChange({ cropRatio: 16 / 9 });
-                      else if (chip.key === "9:16") props.onChange({ cropRatio: 9 / 16 });
-                      else props.onChange({ cropRatio: winGeom.ratio });
-                    }}
+                    className="icon-btn min-h-7 min-w-7"
+                    onClick={() => setShowOriginal((v) => !v)}
+                    aria-label={showOriginal ? "隐藏原图边界虚线" : "显示原图边界虚线"}
                   >
-                    {chip.label}
+                    {showOriginal ? <Eye size={14} /> : <EyeOff size={14} />}
                   </button>
-                );
-              })}
+                </Tooltip>
+              </div>
             </div>
-            <div className="flex items-center gap-1">
-              <Tooltip content={showOriginal ? "隐藏原图边界虚线" : "显示原图边界虚线"}>
-                <button
-                  type="button"
-                  className="icon-btn min-h-7 min-w-7"
-                  onClick={() => setShowOriginal((v) => !v)}
-                  aria-label={showOriginal ? "隐藏原图边界虚线" : "显示原图边界虚线"}
-                >
-                  {showOriginal ? <Eye size={14} /> : <EyeOff size={14} />}
-                </button>
-              </Tooltip>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CROP_PRESETS.filter((p) => p.row === 2).map((chip) => {
+                  const selected = activePresetKey === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className={`border px-2.5 py-1 text-ui-caption transition-colors ${
+                        selected ? "border-accent bg-accent text-on-accent" : "border-line text-content-secondary hover:bg-surface-panel"
+                      }`}
+                      onClick={() => applyPresetToDraft(chip.key)}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+                <Tooltip content={`横竖互换比例（${swapLabel}）`}>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 border border-line px-2 py-1 text-ui-caption text-content-secondary transition-colors hover:bg-surface-panel disabled:opacity-40"
+                    onClick={() =>
+                      props.onChange(invertCropRatio(composition, props.sourceWidth, props.sourceHeight, props.defaultRatio))
+                    }
+                    disabled={swapDisabled}
+                    aria-label="横竖互换裁切比例"
+                  >
+                    <ArrowLeftRight size={12} /> 横竖互换
+                  </button>
+                </Tooltip>
+              </div>
             </div>
           </div>
 
@@ -354,11 +259,11 @@ export default function CropOverlay(props: CropOverlayProps) {
             <div className="min-w-0 flex-1 px-2">
               <div className="mb-1 flex items-center justify-center gap-2">
                 <span
-                  className={`font-mono text-ui-label font-semibold ${angle === 0 ? "text-success" : "text-content-strong"}`}
+                  className={`font-mono text-ui-label font-semibold tabular-nums ${angle === 0 ? "text-success" : "text-content-strong"}`}
                   onDoubleClick={() => props.onChange({ angle: 0 })}
                   title="双击角度读数复位为 0°"
                 >
-                  {formatAngle(angle)}
+                  {`${angle !== 0 && angle > 0 ? "+" : ""}${(Math.abs(angle) < 0.05 ? 0 : angle).toFixed(1)}°`}
                 </span>
                 {angle !== 0 ? (
                   <button
@@ -372,63 +277,7 @@ export default function CropOverlay(props: CropOverlayProps) {
                   </button>
                 ) : null}
               </div>
-              <div
-                ref={sliderRef}
-                role="slider"
-                tabIndex={0}
-                aria-label="旋转角度"
-                aria-valuemin={-180}
-                aria-valuemax={180}
-                aria-valuenow={Number(angle.toFixed(2))}
-                className="relative h-12 w-full cursor-ew-resize touch-none border-x border-line-strong bg-surface-panel/80 outline-none focus-visible:border-accent"
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.currentTarget.focus();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  sliderDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startAngle: angle };
-                  setInteracting(true);
-                }}
-                onPointerMove={(e) => {
-                  const d = sliderDragRef.current;
-                  if (!d || d.pointerId !== e.pointerId) return;
-                  const next = snapAngle(normalizeAngle(d.startAngle + (e.clientX - d.startX) * 0.05));
-                  props.onChange({ angle: next });
-                }}
-                onPointerUp={(e) => {
-                  if (sliderDragRef.current?.pointerId === e.pointerId) {
-                    sliderDragRef.current = null;
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                    setInteracting(false);
-                  }
-                }}
-                onDoubleClick={() => props.onChange({ angle: 0 })}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                    e.preventDefault();
-                    const delta = (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 0.1);
-                    props.onChange({ angle: snapAngle(normalizeAngle(angle + delta)) });
-                    setInteracting(true);
-                    if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
-                    wheelTimerRef.current = window.setTimeout(() => setInteracting(false), 200);
-                  }
-                }}
-              >
-                {ticks.map((t) => (
-                  <span
-                    key={t.value}
-                    className={`pointer-events-none absolute top-2 w-px ${t.major ? "h-4 bg-content-muted" : "h-2.5 bg-line-strong"}`}
-                    style={{ left: `${t.pos}%` }}
-                  />
-                ))}
-                <span className="pointer-events-none absolute bottom-1 left-2 font-mono text-[10px] text-content-faint">-{span}°</span>
-                <span className={`pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] font-semibold ${angle === 0 ? "text-success" : "text-content-muted"}`}>0°</span>
-                <span className="pointer-events-none absolute bottom-1 right-2 font-mono text-[10px] text-content-faint">+{span}°</span>
-                {/* Cursor indicator relative to current range */}
-                <span
-                  className={`pointer-events-none absolute top-0 bottom-0 w-0.5 ${angle === 0 ? "bg-success" : "bg-accent"}`}
-                  style={{ left: `${Math.min(100, Math.max(0, ((angle + span) / (2 * span)) * 100))}%` }}
-                />
-              </div>
+              <AngleDial angle={angle} onChange={(a) => props.onChange({ angle: a })} onInteractionChange={setInteracting} />
             </div>
 
             <Tooltip content="顺时针 90°（angle + 90°）">
@@ -444,7 +293,7 @@ export default function CropOverlay(props: CropOverlayProps) {
           </div>
 
           <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5">
-            <span className="text-ui-caption text-content-muted">滚轮 ±0.1° · 方向键微调 · 拖动滑块 0.05°/px · 0° 自动磁吸</span>
+            <span className="text-ui-caption text-content-muted">滚轮 ±0.1° · 方向键微调 · 拖动滑块 0.05°/px · 0° 自动磁吸 · {cropLabel} 完成</span>
             <div className="flex items-center gap-2">
               <button type="button" className="btn-ghost px-3 py-1" onClick={props.onCancel}>
                 <X size={14} /> 取消

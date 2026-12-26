@@ -13,6 +13,7 @@ tracing.workspace = true
 rayon.workspace = true
 bytemuck.workspace = true
 png.workspace = true
+lcms2.workspace = true
 jpeg-encoder.workspace = true
 image-webp.workspace = true
 wgpu.workspace = true
@@ -23,3 +24,4 @@ swash.workspace = true
 
 [dev-dependencies]
 margin-media = { path = "../margin-media" }
+margin-io = { path = "../margin-io" }

@@ -4,7 +4,9 @@ import { rectFromElement } from "../lib/galleryMotion";
 import { formatRatioPercent, paramsModified } from "../lib/templates";
 import { useAppStore } from "../store/useAppStore";
 import type { ParamSpec } from "../types";
+import LogoSettingsCard from "./LogoSettingsCard";
 import ParamSliderRow from "./ParamControls";
+import RecipeBar from "./RecipeBar";
 import { Modal, Switch } from "./ui";
 
 export default function BorderPanel() {
@@ -33,7 +35,7 @@ export default function BorderPanel() {
   const isBuiltin = entry?.builtin ?? false;
 
   const resolvedByKey = useMemo(() => {
-    const map: Record<string, { pixelLabel?: string }> = {};
+    const map: Record<string, { pixelLabel?: string | null }> = {};
     if (layout) for (const p of layout.params) map[p.key] = { pixelLabel: p.pixelLabel };
     return map;
   }, [layout]);
@@ -78,6 +80,7 @@ export default function BorderPanel() {
 
   return (
     <div className="space-y-4">
+      <RecipeBar />
       {/* Current template card */}
       <div className="border border-line bg-surface-app">
         <div className="aspect-[16/9] w-full overflow-hidden border-b border-line bg-surface-panel">
@@ -215,6 +218,8 @@ export default function BorderPanel() {
           </button>
         </div>
       </div>
+
+      <LogoSettingsCard />
 
       <Modal
         open={saveOpen}

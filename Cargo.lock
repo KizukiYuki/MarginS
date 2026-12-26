@@ -2198,17 +2198,18 @@ dependencies = [
 
 [[package]]
 name = "margin-domain"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "indexmap 2.15.0",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "ts-rs",
 ]
 
 [[package]]
 name = "margin-io"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "margin-domain",
  "serde",
@@ -2219,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "margin-media"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "fast_image_resize",
@@ -2240,13 +2241,15 @@ dependencies = [
 
 [[package]]
 name = "margin-render"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "fontique",
  "image-webp",
  "jpeg-encoder",
+ "lcms2",
  "margin-domain",
+ "margin-io",
  "margin-media",
  "parley",
  "png 0.17.16",
@@ -2262,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "margins"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "margin-domain",
@@ -2281,6 +2284,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "walkdir",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -4444,6 +4448,30 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "ts-rs"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
+dependencies = [
+ "indexmap 2.15.0",
+ "serde_json",
+ "thiserror 2.0.24",
+ "ts-rs-macros",
+]
+
+[[package]]
+name = "ts-rs-macros"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38d90eea51bc7988ef9e674bf80a85ba6804739e535e9cab48e4bb34a8b652aa"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "termcolor",
+]
 
 [[package]]
 name = "typeid"

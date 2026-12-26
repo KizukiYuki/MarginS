@@ -173,6 +173,8 @@ export function schedulePreview(
   defaultScheduler.enqueue(request, photo.path);
 }
 
+export const previewScheduler = defaultScheduler;
+
 export function resetPreviewScheduler(): void {
   defaultScheduler.reset();
 }
